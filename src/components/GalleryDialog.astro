@@ -15,6 +15,7 @@ export interface GallerySlide {
   title: string;
   bodyHtml: string;
   media: GallerySlideMedia[];
+  filter?: string;
 }
 
 interface Props {
@@ -41,6 +42,7 @@ const { id, slides } = Astro.props;
               { 'is-text-only': slide.media.length === 0, 'is-media-only': slide.media.length > 0 && !hasText },
             ]}
             data-slide
+            data-filter={slide.filter}
             aria-hidden={slideIndex === 0 ? undefined : 'true'}
           >
             {slide.media.length > 0 && (
@@ -184,21 +186,38 @@ const { id, slides } = Astro.props;
       });
     });
 
+    function activeSlides() {
+      return slides.filter((slide) => !slide.dataset.filterOut);
+    }
+
     function showSlide(next: number, mediaIndex?: number) {
-      if (slides.length === 0) return;
-      slideIndex = (next + slides.length) % slides.length;
-      slides.forEach((slide, index) => {
-        slide.classList.toggle('is-active', index === slideIndex);
-        slide.setAttribute('aria-hidden', String(index !== slideIndex));
-        if (index !== slideIndex) slide.querySelectorAll('video').forEach((video) => video.pause());
+      const active = activeSlides();
+      if (active.length === 0) return;
+      slideIndex = (next + active.length) % active.length;
+      const current = active[slideIndex]!;
+      slides.forEach((slide) => {
+        const isCurrent = slide === current;
+        slide.classList.toggle('is-active', isCurrent);
+        slide.setAttribute('aria-hidden', String(!isCurrent));
+        if (!isCurrent) slide.querySelectorAll('video').forEach((video) => video.pause());
       });
-      if (counter) counter.textContent = `${slideIndex + 1} / ${slides.length}`;
-      dialog.classList.toggle('is-video', slides[slideIndex]!.querySelector('video') !== null);
+      if (counter) counter.textContent = `${slideIndex + 1} / ${active.length}`;
+      dialog.classList.toggle('is-video', current.querySelector('video') !== null);
       if (mediaIndex !== undefined) {
-        const state = mediaStates.get(slides[slideIndex]!);
-        if (state) setMedia(slides[slideIndex]!, mediaIndex - state.index);
+        const state = mediaStates.get(current);
+        if (state) setMedia(current, mediaIndex - state.index);
       }
     }
+
+    // Внешний фильтр: страница шлёт событие с detail = значению фильтра ('' = всё)
+    dialog.addEventListener('gallery:filter', (event) => {
+      const value = (event as CustomEvent<string>).detail ?? '';
+      slides.forEach((slide) => {
+        if (value && slide.dataset.filter !== value) slide.dataset.filterOut = '1';
+        else delete slide.dataset.filterOut;
+      });
+      showSlide(0);
+    });
 
     dialog.querySelector('[data-slide-prev]')?.addEventListener('click', () => showSlide(slideIndex - 1));
     dialog.querySelector('[data-slide-next]')?.addEventListener('click', () => showSlide(slideIndex + 1));
