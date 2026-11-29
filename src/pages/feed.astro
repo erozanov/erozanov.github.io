@@ -17,10 +17,11 @@ const moments = (await getCollection('moments', ({ data }) => data.status === 'p
 const tripById = new Map(trips.map((trip) => [trip.id, trip]));
 
 // Соотношение сторон плитки: натуральное у фото, но «плоские» 4/3-кадры
-// (а демо-контент весь такой) слегка варьируем — иначе лента ровная, как сетка.
+// слегка варьируем. Вариация по хэшу имени файла — при любом числе колонок
+// раскладка получается случайной (номерная дала бы одинаковые колонки).
 const ASPECT_ROTATION = ['4/3', '1/1', '4/5', '3/4'];
 
-function tileAspect(src: string, isVideo: boolean, poster: string | undefined, index: number): string {
+function tileAspect(src: string, isVideo: boolean, poster: string | undefined): string {
   const probeKey = isVideo ? poster : src;
   if (probeKey) {
     const file = path.join(process.cwd(), 'public/media', probeKey);
@@ -29,7 +30,11 @@ function tileAspect(src: string, isVideo: boolean, poster: string | undefined, i
         const { width, height } = imageSize(readFileSync(file));
         if (width && height) {
           const ratio = width / height;
-          if (ratio > 1.2 && ratio < 1.5) return ASPECT_ROTATION[index % ASPECT_ROTATION.length];
+          if (ratio > 1.2 && ratio < 1.5) {
+            let hash = 0;
+            for (const ch of src) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+            return ASPECT_ROTATION[hash % ASPECT_ROTATION.length];
+          }
           return `${width}/${height}`;
         }
       } catch {
@@ -66,7 +71,7 @@ for (const moment of moments) {
       moment,
       item,
       year,
-      aspect: tileAspect(item.src, item.type === 'video', item.poster, tiles.length),
+      aspect: tileAspect(item.src, item.type === 'video', item.poster),
     });
   }
 }
