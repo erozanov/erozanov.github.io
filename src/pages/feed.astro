@@ -1,5 +1,8 @@
 ---
+import { readFileSync, existsSync } from 'node:fs';
+import path from 'node:path';
 import { getCollection } from 'astro:content';
+import { imageSize } from 'image-size';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
@@ -13,11 +16,36 @@ const moments = (await getCollection('moments', ({ data }) => data.status === 'p
 );
 const tripById = new Map(trips.map((trip) => [trip.id, trip]));
 
+// Соотношение сторон плитки: натуральное у фото, но «плоские» 4/3-кадры
+// (а демо-контент весь такой) слегка варьируем — иначе лента ровная, как сетка.
+const ASPECT_ROTATION = ['4/3', '1/1', '4/5', '3/4'];
+
+function tileAspect(src: string, isVideo: boolean, poster: string | undefined, index: number): string {
+  const probeKey = isVideo ? poster : src;
+  if (probeKey) {
+    const file = path.join(process.cwd(), 'public/media', probeKey);
+    if (existsSync(file)) {
+      try {
+        const { width, height } = imageSize(readFileSync(file));
+        if (width && height) {
+          const ratio = width / height;
+          if (ratio > 1.2 && ratio < 1.5) return ASPECT_ROTATION[index % ASPECT_ROTATION.length];
+          return `${width}/${height}`;
+        }
+      } catch {
+        // не смогли прочитать — ниже fallback
+      }
+    }
+  }
+  return isVideo ? '16/9' : '4/3';
+}
+
 const galleryId = 'feed-gallery';
 const tiles: Array<{
   moment: (typeof moments)[number];
   item: (typeof moments)[number]['data']['media'][number];
   year: number;
+  aspect: string;
 }> = [];
 const slides: GallerySlide[] = [];
 
@@ -34,7 +62,12 @@ for (const moment of moments) {
       media: [{ ...item, src: mediaSrc(item.src), poster: item.poster ? mediaSrc(item.poster) : undefined }],
       filter: String(year),
     });
-    tiles.push({ moment, item, year });
+    tiles.push({
+      moment,
+      item,
+      year,
+      aspect: tileAspect(item.src, item.type === 'video', item.poster, tiles.length),
+    });
   }
 }
 
@@ -62,15 +95,16 @@ const countByYear = new Map(years.map((year) => [year, tiles.filter((t) => t.yea
       </div>
       <p class="archive-status" data-feed-status aria-live="polite">Показано {tiles.length} из {tiles.length}</p>
 
-      <div class="best-grid feed-grid">
+      <div class="feed-grid">
         {tiles.map((tile, index) => (
           <button
             type="button"
-            class="best-item feed-tile"
+            class="feed-tile"
             data-feed-tile
             data-dialog-target={galleryId}
             data-year={tile.year}
             data-slide-index={index}
+            style={`aspect-ratio: ${tile.aspect}`}
             aria-label={`${tile.moment.data.title}: открыть в галерее`}
           >
             {tile.item.type === 'video' ? (
