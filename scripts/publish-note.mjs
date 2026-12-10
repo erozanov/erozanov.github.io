@@ -97,21 +97,30 @@ function processImage(srcFile, destKey) {
   saveOriginal(src, destKey);
 
   // 2. Сжимаем до 2000px для веба
+  const dest = config.target === 'r2'
+    ? path.join('/tmp', `publish-${Date.now()}-${path.basename(srcFile)}`)
+    : path.join(repoRoot, config.localMediaDir, destKey);
+  if (config.target !== 'r2') mkdirSync(path.dirname(dest), { recursive: true });
+
+  // sips не умеет WebP — если упал, пробуем ffmpeg
+  try {
+    execFileSync('sips', ['-Z', String(config.photosMaxSize), src, '--out', dest], { stdio: 'ignore' });
+  } catch {
+    try {
+      execFileSync('ffmpeg', ['-y', '-i', src, '-vf', `scale='min(${config.photosMaxSize},iw)':-2`, dest], { stdio: 'ignore' });
+    } catch {
+      fail(`Не удалось обработать изображение «${srcFile}» (ни sips, ни ffmpeg). Проверьте формат файла.`);
+    }
+  }
+
   if (config.target === 'r2') {
-    const tmp = path.join('/tmp', `publish-${Date.now()}-${path.basename(srcFile)}`);
-    execFileSync('sips', ['-Z', String(config.photosMaxSize), src, '--out', tmp], { stdio: 'ignore' });
     execFileSync(
       'npx',
-      ['wrangler', 'r2', 'object', 'put', `${config.r2Bucket}/${destKey}`, '--file', tmp, '--remote'],
+      ['wrangler', 'r2', 'object', 'put', `${config.r2Bucket}/${destKey}`, '--file', dest, '--remote'],
       { stdio: 'inherit' },
     );
-    mirrorWebFile(tmp, destKey);
-  } else {
-    const dest = path.join(repoRoot, config.localMediaDir, destKey);
-    mkdirSync(path.dirname(dest), { recursive: true });
-    execFileSync('sips', ['-Z', String(config.photosMaxSize), src, '--out', dest], { stdio: 'ignore' });
-    mirrorWebFile(dest, destKey);
   }
+  mirrorWebFile(dest, destKey);
   console.log(`✓ ${srcFile} → ${destKey} (веб + оригинал сохранены)`);
   return destKey;
 }
@@ -240,9 +249,16 @@ if (mode === 'trip') {
     if (isNaN(lat) || isNaN(lng)) fail(`Город «${name}»: координаты не распознаны («${latStr}», «${lngStr}»).`);
 
     // Изображение города → public/media/<tripId>-<slug>.<ext>
+    // Если файла нет рядом с заметкой — честно используем обложку поездки.
     const imgExt = path.extname(imageFile) || '.jpg';
-    const imageKey = `${tripId}-${slug}${imgExt}`;
-    processImage(imageFile, imageKey);
+    let imageKey;
+    if (existsSync(path.join(noteDir, imageFile))) {
+      imageKey = `${tripId}-${slug}${imgExt}`;
+      processImage(imageFile, imageKey);
+    } else {
+      console.log(`! Фото для «${name}» не найдено — используем обложку поездки.`);
+      imageKey = coverKey;
+    }
 
     return { name, slug, tagline, imageKey, imageAlt: imageAlt || '', lat, lng };
   });
