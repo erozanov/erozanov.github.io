@@ -6,6 +6,7 @@ import SiteHeader from '../../components/SiteHeader.astro';
 import SiteFooter from '../../components/SiteFooter.astro';
 import MomentEntry from '../../components/MomentEntry.astro';
 import GalleryDialog from '../../components/GalleryDialog.astro';
+import TravelMap from '../../components/TravelMap.astro';
 import { formatDateRange, pluralize, tripDuration } from '../../utils/dates';
 import { mediaSrc } from '../../utils/media';
 
@@ -48,6 +49,21 @@ const citySections = trip.data.cities.map((city) => ({
   ...city,
   moments: sortedMoments.filter((moment) => moment.data.citySlug === city.slug),
 }));
+const cityBySlug = new Map(trip.data.cities.map((city) => [city.slug, city]));
+// Маршрут по факту: хронология моментов (честно рисует «туда-обратно»).
+const routePath = sortedMoments
+  .map((moment) => cityBySlug.get(moment.data.citySlug)?.coordinates)
+  .filter((coords): coords is { lat: number; lng: number } => Boolean(coords));
+const cityMarker = (city: (typeof trip.data.cities)[number]) => ({
+  lat: city.coordinates.lat,
+  lng: city.coordinates.lng,
+  label: city.name,
+  popup: `<a href="#${city.slug}">${city.name}</a>`,
+});
+const routeMarkers = trip.data.cities
+  .filter((city) => routePath.some((p) => p.lat === city.coordinates.lat && p.lng === city.coordinates.lng))
+  .map(cityMarker);
+const planMarkers = trip.data.cities.map(cityMarker);
 const dayNav = sortedMoments.map((moment, index) => ({
   id: moment.id,
   label: `День ${index + 1}`,
@@ -98,6 +114,17 @@ const mediaStats = sortedMoments.reduce(
     <section class="trip-intro section-shell">
       <p class="eyebrow">Об этой поездке</p>
       <div class="trip-intro-prose"><Content /></div>
+    </section>
+
+    <section class="trip-route section-shell" aria-label="Маршрут поездки">
+      <p class="eyebrow">{routePath.length > 1 ? 'Маршрут по дням' : 'План поездки'}</p>
+      <TravelMap
+        class="trip-route-map"
+        markers={routePath.length > 0 ? routeMarkers : planMarkers}
+        path={routePath.length > 1 ? routePath : []}
+        maxFitZoom={12}
+        fit
+      />
     </section>
 
     {dayNav.length > 1 && (

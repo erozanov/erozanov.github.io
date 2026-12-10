@@ -1479,6 +1479,20 @@ section[id] {
   margin-top: 1.2em;
 }
 
+.trip-route {
+  margin-top: 40px;
+}
+
+.trip-route .eyebrow {
+  margin-bottom: 14px;
+}
+
+.trip-route-map.travel-map {
+  height: 320px;
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+}
+
 .trip-city {
   padding-top: 65px;
   padding-bottom: 55px;

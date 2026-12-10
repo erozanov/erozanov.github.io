@@ -10,12 +10,16 @@ export interface MapMarker {
 
 interface Props {
   markers: MapMarker[];
+  /** Хронологический маршрут: точки по датам моментов. Рисуется линия. */
+  path?: Array<{ lat: number; lng: number }>;
   zoom?: number;
   fit?: boolean;
+  /** Максимальный зум при подгонке (для малых территорий — больше). */
+  maxFitZoom?: number;
   class?: string;
 }
 
-const { markers, zoom = 11, fit = false, class: className } = Astro.props;
+const { markers, path = [], zoom = 11, fit = false, maxFitZoom = 6, class: className } = Astro.props;
 const mapId = `map-${crypto.randomUUID()}`;
 ---
 
@@ -25,7 +29,9 @@ const mapId = `map-${crypto.randomUUID()}`;
   data-travel-map
   data-zoom={zoom}
   data-fit={String(fit)}
+  data-max-fit-zoom={maxFitZoom}
   data-markers={JSON.stringify(markers)}
+  data-path={JSON.stringify(path)}
 ></div>
 
 <script>
@@ -55,6 +61,14 @@ const mapId = `map-${crypto.randomUUID()}`;
     L.control.attribution({ prefix: false }).addTo(map);
     L.tileLayer(TILE_URL, { attribution: ATTRIBUTION, maxZoom: 19 }).addTo(map);
 
+    const routePath = JSON.parse(element.dataset.path ?? '[]') as Array<{ lat: number; lng: number }>;
+    if (routePath.length > 1) {
+      L.polyline(
+        routePath.map((p) => [p.lat, p.lng] as [number, number]),
+        { color: '#4a7ebb', weight: 3, opacity: 0.85, dashArray: '1 7', lineCap: 'round' },
+      ).addTo(map);
+    }
+
     const points = markers.map((marker) => {
       const pin = L.marker([marker.lat, marker.lng], { icon: pinIcon() }).addTo(map);
       pin.bindTooltip(marker.label, { direction: 'top', offset: [0, -10], className: 'map-label' });
@@ -62,8 +76,12 @@ const mapId = `map-${crypto.randomUUID()}`;
       return [marker.lat, marker.lng] as [number, number];
     });
 
-    if (element.dataset.fit === 'true' && points.length > 0) {
-      map.fitBounds(L.latLngBounds(points), { padding: [48, 48], maxZoom: 6 });
+    const boundsPoints = [...points, ...routePath.map((p) => [p.lat, p.lng] as [number, number])];
+    if (element.dataset.fit === 'true' && boundsPoints.length > 0) {
+      map.fitBounds(L.latLngBounds(boundsPoints), {
+        padding: [48, 48],
+        maxZoom: Number(element.dataset.maxFitZoom ?? 6),
+      });
     } else if (points.length > 0) {
       map.setView(points[0], Number(element.dataset.zoom ?? 11));
     }
