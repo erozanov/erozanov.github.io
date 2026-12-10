@@ -35,12 +35,3 @@ cities:
 Ехали 11 часов. 
 Захватили Женю в аэропорте в Уфе.
 Около Уфы поели в кафе Сила Батыра.
-
-
-
-
----
-
-status: готово
-published: 2026-12-10
-url: https://erozanov.github.io/trips/absakovo2026dec/
