@@ -431,30 +431,61 @@ async function findHistoryByBotMessage(env, chatId, botMessageId) {
   return history.find((h) => h.botMessageId === botMessageId) ?? null;
 }
 
-// ─── Альбомы ─────────────────────────────────────────────────────────────────
+// ─── Альбомы: буферизация через Durable Object ───────────────────────────────
+// KV не умеет атомарных операций — склейка media_group через него гонялась
+// и теряла альбомы. DO даёт атомарное состояние + один alarm на группу.
 
 async function bufferAlbumItem(env, msg, caption) {
   const item = extractMedia(msg);
   if (!item) return;
-  const key = `album:${msg.media_group_id}`;
-  const state = (await env.BLOG_KV.get(key, 'json')) ?? { items: [], captions: [], gen: 0, chatId: msg.chat.id, date: msg.date };
-  state.items.push(item);
-  if (caption) state.captions.push(caption);
-  state.gen += 1;
-  const myGen = state.gen;
-  await env.BLOG_KV.put(key, JSON.stringify(state), { expirationTtl: 3600 });
+  const stub = env.ALBUMS.get(env.ALBUMS.idFromName(`album:${msg.media_group_id}`));
+  await stub.fetch('https://albums/buffer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      item,
+      caption,
+      chatId: msg.chat.id,
+      date: msg.date,
+    }),
+  });
+}
 
-  (async () => {
-    await sleep(5000);
-    const fresh = await env.BLOG_KV.get(key, 'json');
-    if (!fresh || fresh.gen !== myGen) return;
-    await env.BLOG_KV.delete(key);
-    await publish(env, fresh.chatId, {
-      items: fresh.items,
-      caption: fresh.captions[0] ?? '',
-      messageDate: fresh.date,
-    });
-  })().catch((err) => console.error('album:', err));
+export class AlbumBuffer {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    const { item, caption, chatId, date } = await request.json();
+    const buf = (await this.state.storage.get('buf')) ?? { items: [], captions: [], chatId, date };
+    buf.items.push(item);
+    if (caption) buf.captions.push(caption);
+    await this.state.storage.put('buf', buf);
+    // Один alarm на группу: продлеваем только если старый сработает слишком рано
+    const current = await this.state.storage.getAlarm();
+    if (!current || current < Date.now() + 4000) {
+      await this.state.storage.setAlarm(Date.now() + 5000);
+    }
+    return new Response('OK');
+  }
+
+  async alarm() {
+    const buf = await this.state.storage.get('buf');
+    await this.state.storage.delete('buf');
+    if (!buf || buf.items.length === 0) return;
+    try {
+      await publish(this.env, buf.chatId, {
+        items: buf.items,
+        caption: buf.captions[0] ?? '',
+        messageDate: buf.date,
+      });
+    } catch (err) {
+      console.error('album publish:', err);
+      await send(this.env, buf.chatId, `❌ Не удалось опубликовать альбом: ${String(err.message ?? err).slice(0, 200)}`);
+    }
+  }
 }
 
 function extractMedia(msg) {
