@@ -201,20 +201,39 @@ async function handleCommand(env, msg, text, role) {
       return;
     }
 
-    case 'delete': {
+    case 'delete':
+    case 'reset': {
       const history = await getHistory(env, chatId);
       if (history.length === 0) { await send(env, chatId, 'Нечего удалять — история пуста.'); return; }
       const n = Math.max(1, parseInt(arg, 10) || 1);
       const entry = history[history.length - n];
       if (!entry) { await send(env, chatId, `Нет поста №${n} с конца (в истории ${history.length}).`); return; }
       try {
-        await ghDeleteFile(env, `src/content/moments/${entry.momentId}.md`, `Удалён момент: ${entry.title} (${entry.momentId})`);
+        // Файл поста мог быть переименован вне бота — ищем и по id, и по ссылкам на медиа.
+        let momentPath = `src/content/moments/${entry.momentId}.md`;
+        let momentFound = Boolean(await ghGetJson(env, momentPath));
+        if (!momentFound) {
+          const dir = (await ghGetJson(env, 'src/content/moments')) ?? [];
+          for (const f of dir.filter((x) => x.name.endsWith('.md'))) {
+            const content = await (await fetch(f.download_url)).text();
+            if ((entry.mediaKeys ?? []).some((key) => content.includes(key))) {
+              momentPath = `src/content/moments/${f.name}`;
+              momentFound = true;
+              break;
+            }
+          }
+        }
+        if (momentFound) {
+          await ghDeleteFile(env, momentPath, `Удалён момент: ${entry.title}`);
+        } else {
+          console.warn(`delete: файл поста не найден (${entry.momentId})`);
+        }
         for (const key of entry.mediaKeys ?? []) {
           await ghDeleteFile(env, `public/media/${key}`, `Удалено медиа: ${key}`).catch(() => {});
         }
         history.splice(history.length - n, 1);
         await saveHistory(env, chatId, history);
-        await send(env, chatId, `🗑 Удалено: «${entry.title}» (${entry.momentId}). Деплой ~1 мин.`);
+        await send(env, chatId, `🗑 Удалено: «${entry.title}». Деплой ~1 мин.`);
       } catch (err) {
         await send(env, chatId, `❌ Не удалось удалить: ${String(err.message ?? err).slice(0, 200)}`);
       }
