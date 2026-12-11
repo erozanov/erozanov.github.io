@@ -13,7 +13,7 @@ cities:
   - name: "Абзаково"
     slug: "abzakovo"
     tagline: "Горнолыжка в Белорецком районе"
-    image: "/media/absakovo2026dec-abzakovo.png"
+    image: "/media/absakovo2026dec-hero.jpg"
     imageAlt: "Вид на склоны Абзаково"
     coordinates: { lat: 53.63, lng: 58.63 }
   - name: "Банное"
@@ -35,3 +35,14 @@ cities:
 Ехали 11 часов. 
 Захватили Женю в аэропорте в Уфе.
 Около Уфы поели в кафе Сила Батыра.
+
+
+
+
+
+
+---
+
+status: опубликовано
+published: 2026-12-10
+url: https://erozanov.github.io/trips/absakovo2026dec/
