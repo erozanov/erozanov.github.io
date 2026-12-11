@@ -13,7 +13,7 @@ cities:
   - name: "Абзаково"
     slug: "abzakovo"
     tagline: "Горнолыжка в Белорецком районе"
-    image: "/media/absakovo2026dec-hero.jpg"
+    image: "/media/absakovo2026dec-abzakovo.jpg"
     imageAlt: "Вид на склоны Абзаково"
     coordinates: { lat: 53.63, lng: 58.63 }
   - name: "Банное"
@@ -45,4 +45,11 @@ cities:
 
 status: опубликовано
 published: 2026-12-10
+url: https://erozanov.github.io/trips/absakovo2026dec/
+
+
+---
+
+status: опубликовано
+published: 2026-12-11
 url: https://erozanov.github.io/trips/absakovo2026dec/
