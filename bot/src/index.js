@@ -510,12 +510,30 @@ function parseCaption(caption, messageDate) {
   const tags = [...text.matchAll(/#([\p{L}\p{N}_-]+)/gu)].map((m) => m[1].toLowerCase());
   text = text.replace(/#[\p{L}\p{N}_-]+/gu, '').replace(/[ \t]+\n/g, '\n').trim();
 
-  const firstLine = text.split('\n')[0]?.trim() ?? '';
-  const title = firstLine
-    ? firstLine.slice(0, 60)
-    : `Момент ${messageDate ? formatDate(messageDate, { TZ_OFFSET_HOURS: '4' }) : 'без даты'}`;
-  const body = text.split('\n').slice(1).join('\n').trim() || text;
-  return { tags, best, title, body: body === title ? '' : body };
+  const fallbackTitle = `Момент ${messageDate ? formatDate(messageDate, { TZ_OFFSET_HOURS: '4' }) : 'без даты'}`;
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  let title = '';
+  let body = '';
+
+  if (lines.length === 0) {
+    title = fallbackTitle;
+  } else if (lines.length > 1) {
+    // Многострочная: первая строка — заголовок, остальное — текст.
+    title = lines[0].slice(0, 60);
+    body = lines.slice(1).join('\n').trim();
+  } else {
+    // Одним абзацем: первая фраза — заголовок, остальное — текст (без дубля).
+    const single = lines[0];
+    if (single.length <= 60) {
+      title = single;
+    } else {
+      const m = single.match(/^.{10,60}?(?:[.!?…]+(?=\s|$))/u);
+      const sentence = (m ? m[0] : single.split(/\s+/).slice(0, 6).join(' ')).trim();
+      title = sentence.slice(0, 60) || single.slice(0, 60);
+      body = single.slice(sentence.length).trim();
+    }
+  }
+  return { tags, best, title, body };
 }
 
 // ─── GitHub ──────────────────────────────────────────────────────────────────

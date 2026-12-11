@@ -19,7 +19,7 @@ const videos = media.filter((item) => item.type === 'video');
 const photos = media.filter((item) => item.type === 'photo');
 const hasText = Boolean(moment.body?.trim());
 const isTextOnly = media.length === 0;
-const visiblePhotos = photos.slice(0, 3);
+const visiblePhotos = photos.slice(0, 4);
 const hiddenCount = photos.length - visiblePhotos.length;
 const trip = await getEntry('trips', moment.data.trip.id);
 const place = trip?.data.cities.find((city) => city.slug === moment.data.citySlug);
