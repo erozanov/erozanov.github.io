@@ -64,9 +64,18 @@ const routeMarkers = trip.data.cities
   .filter((city) => routePath.some((p) => p.lat === city.coordinates.lat && p.lng === city.coordinates.lng))
   .map(cityMarker);
 const planMarkers = trip.data.cities.map(cityMarker);
-const dayNav = sortedMoments.map((moment, index) => ({
+const tripStartUtc = Date.UTC(
+  trip.data.startDate.getUTCFullYear(),
+  trip.data.startDate.getUTCMonth(),
+  trip.data.startDate.getUTCDate(),
+);
+const tripDayNumber = (date: Date) => {
+  const utc = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  return Math.round((utc - tripStartUtc) / 86_400_000) + 1;
+};
+const dayNav = sortedMoments.map((moment) => ({
   id: moment.id,
-  label: `День ${index + 1}`,
+  label: `День ${tripDayNumber(moment.data.date)}`,
   city: moment.data.city,
 }));
 const mediaStats = sortedMoments.reduce(
