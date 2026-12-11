@@ -1573,14 +1573,19 @@ section[id] {
   transition: transform 0.55s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-/* Несколько медиа: первый кадр — крупный на всю ширину, остальные рядом */
+/* Несколько медиа: первый кадр — крупный на всю ширину.
+   Натуральные пропорции кадра: вертикальные фото не кропаем,
+   ограничиваем высоту и показываем целиком (как видео с полями). */
 .moment-gallery-item:first-child:not(:only-child) {
   grid-column: 1 / -1;
 }
 
 .moment-gallery-item:first-child:not(:only-child) img,
 .moment-gallery-item:first-child:not(:only-child) video {
-  aspect-ratio: 16 / 9;
+  aspect-ratio: auto;
+  max-height: 480px;
+  object-fit: contain;
+  background: #16202a;
 }
 
 .moment-gallery-item:hover img {
