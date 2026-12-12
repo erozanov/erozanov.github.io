@@ -1549,7 +1549,7 @@ section[id] {
 
 .moment-gallery {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   padding: 6px;
 }
@@ -1573,9 +1573,12 @@ section[id] {
   transition: transform 0.55s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-/* Несколько медиа: первый кадр — крупный на всю ширину.
-   Натуральные пропорции кадра: вертикальные фото не кропаем,
-   ограничиваем высоту и показываем целиком (как видео с полями). */
+/* Один кадр — вся ширина, 4:3. Несколько: первый — крупный на всю ширину
+   в натуральных пропорциях (без кропа), остальные — по два в ряд. */
+.moment-gallery-item:only-child {
+  grid-column: 1 / -1;
+}
+
 .moment-gallery-item:first-child:not(:only-child) {
   grid-column: 1 / -1;
 }
