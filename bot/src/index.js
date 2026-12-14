@@ -48,7 +48,18 @@ async function handleUpdate(update, env) {
     return;
   }
 
-  const text = (msg.text ?? msg.caption ?? '').trim();
+  const text0 = (msg.text ?? msg.caption ?? '').trim();
+
+  // Постоянное меню кнопками снизу — без запоминания команд
+  const BUTTON_CMDS = {
+    '🗂 Поездка': '/trip',
+    '🏙 Город': '/city',
+    '📅 Дата': '/date',
+    '📊 Статус': '/status',
+    '🗑 Удалить пост': '/delete',
+    '❓ Помощь': '/help',
+  };
+  const text = BUTTON_CMDS[text0] ?? text0;
 
   if (text.startsWith('/')) {
     await handleCommand(env, msg, text, role);
@@ -114,55 +125,60 @@ async function handleCommand(env, msg, text, role) {
   switch (cmd) {
     case 'start':
     case 'help': {
-      let help = 'Я публикую моменты в блог «Следом».\n\n'
-        + '1. /trip <id> — выбрать поездку\n'
-        + '2. /city <название> — выбрать город\n'
-        + '3. Отправь фото/видео с подписью — опубликую.\n\n'
-        + 'Первая строка подписи — заголовок, остальное — текст.\n'
-        + 'Хэштеги → теги. ⭐ в начале — лучший кадр.\n'
-        + '/status · /trips · /date ГГГГ-ММ-ДД\n'
-        + '/delete — удалить последний пост\n'
-        + 'Ответь на моё «✅ Опубликовано» новым текстом — обновлю пост.';
+      let help = 'Привет! Публикуем моменты в блог «Следом» — без запоминания команд, всё кнопками:\n\n'
+        + '🗂 Поездка → выберите поездку\n'
+        + '🏙 Город → выберите город\n'
+        + '📅 Дата → сегодня или задним числом\n'
+        + '🗑 Удалить пост → убрать последний пост\n\n'
+        + 'Отправляйте фото/видео с подписью: короткая подпись — заголовок, первая фраза абзаца — заголовок заметки. Хэштеги → теги, ⭐ — лучший кадр.\n'
+        + 'Ответьте на «✅ Опубликовано» новым текстом — обновлю пост.';
       if (role === 'admin') help += '\n\nАдмин: /role — роли пользователей.';
-      await send(env, chatId, help);
+      await send(env, chatId, help, { reply_markup: mainKeyboard(role) });
       return;
     }
 
     case 'trip': {
-      if (!arg) { await send(env, chatId, 'Укажите id поездки: /trip china'); return; }
       const trips = await getTrips(env);
-      const trip = trips.find((t) => t.id === arg.toLowerCase());
-      if (!trip) {
-        await send(env, chatId, `⚠️ Поездка «${arg}» не найдена. Доступны:\n`
-          + trips.map((t) => `• ${t.id} — ${t.title}`).join('\n'));
+      if (!arg) {
+        await send(env, chatId, 'Выберите поездку кнопкой (или напишите id, например china):', {
+          reply_markup: inlineButtons(trips.map((t) => [{ text: t.title, callback_data: `trip:${t.id}` }])),
+        });
         return;
       }
-      const ctx = await getCtx(env, chatId);
-      ctx.trip = trip.id;
-      ctx.tripTitle = trip.title;
-      ctx.city = null;
-      await setCtx(env, chatId, ctx);
-      await send(env, chatId, `✅ Поездка: ${trip.title}\nТеперь выберите город: /city ${trip.cities[0]?.name ?? '…'}`);
+      const trip = trips.find((t) => t.id === arg.toLowerCase());
+      if (!trip) {
+        await send(env, chatId, `⚠️ Поездка «${arg}» не найдена. Доступны: ${trips.map((t) => t.id).join(', ')}`);
+        return;
+      }
+      await selectTrip(env, chatId, trip, null);
       return;
     }
 
     case 'city': {
-      if (!arg) { await send(env, chatId, 'Укажите город: /city Санья'); return; }
       const ctx = await getCtx(env, chatId);
-      if (!ctx.trip) { await send(env, chatId, '⚠️ Сначала выберите поездку: /trip <id>'); return; }
+      if (!ctx.trip) {
+        const trips = await getTrips(env);
+        await send(env, chatId, 'Сначала выберите поездку:', {
+          reply_markup: inlineButtons(trips.map((t) => [{ text: t.title, callback_data: `trip:${t.id}` }])),
+        });
+        return;
+      }
       const trips = await getTrips(env);
       const trip = trips.find((t) => t.id === ctx.trip);
+      if (!arg) {
+        await send(env, chatId, `Город для «${trip?.title ?? ctx.trip}»:`, {
+          reply_markup: inlineButtons((trip?.cities ?? []).map((c) => [{ text: c.name, callback_data: `city:${c.slug}` }])),
+        });
+        return;
+      }
       const city = trip?.cities.find(
         (c) => c.name.toLowerCase() === arg.toLowerCase() || c.slug === arg.toLowerCase(),
       );
       if (!city) {
-        await send(env, chatId, `⚠️ Город «${arg}» не найден в «${ctx.trip}». Доступны:\n`
-          + (trip?.cities.map((c) => `• ${c.name}`).join('\n') ?? '—'));
+        await send(env, chatId, `⚠️ Город «${arg}» не найден. Доступны: ${(trip?.cities ?? []).map((c) => c.name).join(', ')}`);
         return;
       }
-      ctx.city = city;
-      await setCtx(env, chatId, ctx);
-      await send(env, chatId, `✅ Город: ${city.name}. Отправляйте фото, видео или текст с подписью!`);
+      await selectCity(env, chatId, ctx, trip, city);
       return;
     }
 
@@ -172,7 +188,7 @@ async function handleCommand(env, msg, text, role) {
         `Роль: ${role}\n`
         + `Поездка: ${ctx.trip ? `${ctx.tripTitle} (${ctx.trip})` : '—'}\n`
         + `Город: ${ctx.city ? ctx.city.name : '—'}\n`
-        + `Дата поста: ${ctx.dateOverride ?? 'сегодня'}`);
+        + `Дата поста: ${ctx.dateOverride ?? 'сегодня'}`, { reply_markup: mainKeyboard(role) });
       return;
     }
 
@@ -185,6 +201,15 @@ async function handleCommand(env, msg, text, role) {
 
     case 'date': {
       const ctx = await getCtx(env, chatId);
+      if (!arg) {
+        await send(env, chatId, 'Дата следующих постов (или напишите /date ГГГГ-ММ-ДД):', {
+          reply_markup: inlineButtons([
+            [{ text: 'Сегодня', callback_data: 'date:today' }],
+            [{ text: 'Вчера', callback_data: 'date:yesterday' }],
+          ]),
+        });
+        return;
+      }
       if (arg === 'сегодня') {
         delete ctx.dateOverride;
         await setCtx(env, chatId, ctx);
@@ -208,35 +233,12 @@ async function handleCommand(env, msg, text, role) {
       const n = Math.max(1, parseInt(arg, 10) || 1);
       const entry = history[history.length - n];
       if (!entry) { await send(env, chatId, `Нет поста №${n} с конца (в истории ${history.length}).`); return; }
-      try {
-        // Файл поста мог быть переименован вне бота — ищем и по id, и по ссылкам на медиа.
-        let momentPath = `src/content/moments/${entry.momentId}.md`;
-        let momentFound = Boolean(await ghGetJson(env, momentPath));
-        if (!momentFound) {
-          const dir = (await ghGetJson(env, 'src/content/moments')) ?? [];
-          for (const f of dir.filter((x) => x.name.endsWith('.md'))) {
-            const content = await (await fetch(f.download_url)).text();
-            if ((entry.mediaKeys ?? []).some((key) => content.includes(key))) {
-              momentPath = `src/content/moments/${f.name}`;
-              momentFound = true;
-              break;
-            }
-          }
-        }
-        if (momentFound) {
-          await ghDeleteFile(env, momentPath, `Удалён момент: ${entry.title}`);
-        } else {
-          console.warn(`delete: файл поста не найден (${entry.momentId})`);
-        }
-        for (const key of entry.mediaKeys ?? []) {
-          await ghDeleteFile(env, `public/media/${key}`, `Удалено медиа: ${key}`).catch(() => {});
-        }
-        history.splice(history.length - n, 1);
-        await saveHistory(env, chatId, history);
-        await send(env, chatId, `🗑 Удалено: «${entry.title}». Деплой ~1 мин.`);
-      } catch (err) {
-        await send(env, chatId, `❌ Не удалось удалить: ${String(err.message ?? err).slice(0, 200)}`);
-      }
+      await send(env, chatId, `Удалить пост «${entry.title}»?`, {
+        reply_markup: inlineButtons([[
+          { text: '🗑 Да, удалить', callback_data: `del:${entry.momentId}` },
+          { text: 'Отмена', callback_data: 'del:no' },
+        ]]),
+      });
       return;
     }
 
@@ -270,7 +272,96 @@ async function handleCommand(env, msg, text, role) {
     }
 
     default:
-      await send(env, chatId, 'Не знаю такой команды. /help — список.');
+      await send(env, chatId, 'Не знаю такой команды. Нажмите «❓ Помощь» или отправьте /help.', {
+        reply_markup: mainKeyboard(role),
+      });
+  }
+}
+
+// ─── Меню и выбор поездки/города ─────────────────────────────────────────────
+
+function mainKeyboard(role) {
+  const rows = role === 'guest'
+    ? [[{ text: '📊 Статус' }, { text: '❓ Помощь' }]]
+    : [
+        [{ text: '🗂 Поездка' }, { text: '🏙 Город' }],
+        [{ text: '📅 Дата' }, { text: '📊 Статус' }],
+        [{ text: '🗑 Удалить пост' }, { text: '❓ Помощь' }],
+      ];
+  return { keyboard: rows, resize_keyboard: true, is_persistent: true };
+}
+
+function inlineButtons(rows) {
+  return { inline_keyboard: rows };
+}
+
+async function selectTrip(env, chatId, trip, messageId = null) {
+  const ctx = await getCtx(env, chatId);
+  ctx.trip = trip.id;
+  ctx.tripTitle = trip.title;
+  ctx.city = null;
+  await setCtx(env, chatId, ctx);
+  const text = `✅ Поездка: ${trip.title}\nВыберите город:`;
+  const markup = { reply_markup: inlineButtons(trip.cities.map((c) => [{ text: c.name, callback_data: `city:${c.slug}` }])) };
+  if (messageId) {
+    await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text, ...markup });
+  } else {
+    await send(env, chatId, text, markup);
+  }
+}
+
+async function selectCity(env, chatId, ctx, trip, city, messageId = null) {
+  ctx.city = city;
+  await setCtx(env, chatId, ctx);
+  const text = `✅ ${trip?.title ?? ctx.trip} · ${city.name}\nОтправляйте фото, видео или текст с подписью!`;
+  if (messageId) {
+    await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text });
+  } else {
+    await send(env, chatId, text);
+  }
+}
+
+async function performDelete(env, chatId, momentId, messageId = null) {
+  const history = await getHistory(env, chatId);
+  const entry = history.find((h) => h.momentId === momentId);
+  if (!entry) {
+    if (messageId) {
+      await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: 'Пост уже удалён ранее.' });
+    }
+    return;
+  }
+  try {
+    let momentPath = `src/content/moments/${entry.momentId}.md`;
+    let momentFound = Boolean(await ghGetJson(env, momentPath));
+    if (!momentFound) {
+      const dir = (await ghGetJson(env, 'src/content/moments')) ?? [];
+      for (const f of dir.filter((x) => x.name.endsWith('.md'))) {
+        const content = await (await fetch(f.download_url)).text();
+        if ((entry.mediaKeys ?? []).some((key) => content.includes(key))) {
+          momentPath = `src/content/moments/${f.name}`;
+          momentFound = true;
+          break;
+        }
+      }
+    }
+    if (momentFound) {
+      await ghDeleteFile(env, momentPath, `Удалён момент: ${entry.title}`);
+    } else {
+      console.warn(`delete: файл поста не найден (${entry.momentId})`);
+    }
+    for (const key of entry.mediaKeys ?? []) {
+      await ghDeleteFile(env, `public/media/${key}`, `Удалено медиа: ${key}`).catch(() => {});
+    }
+    const remaining = history.filter((h) => h.momentId !== momentId);
+    await saveHistory(env, chatId, remaining);
+    const text = `🗑 Удалено: «${entry.title}». Деплой ~1 мин.`;
+    if (messageId) {
+      await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text });
+    } else {
+      await send(env, chatId, text);
+    }
+  } catch (err) {
+    await send(env, chatId, `❌ Не удалось удалить: ${String(err.message ?? err).slice(0, 200)}`);
   }
 }
 
@@ -304,25 +395,73 @@ async function submitForApproval(env, msg, text) {
 
 async function handleCallback(query, env) {
   const roles = await getRoles(env);
-  if (roles[String(query.from.id)] !== 'admin') {
-    await tg(env, 'answerCallbackQuery', { callback_query_id: query.id, text: 'Только для admin' });
-    return;
-  }
-  const [action, pendingId] = (query.data ?? '').split(':');
-  const pending = await env.BLOG_KV.get(`pending:${pendingId}`, 'json');
+  const role = roles[String(query.from.id)];
+  const [action, value] = (query.data ?? '').split(':');
+  const chatId = query.message.chat.id;
+  const messageId = query.message.message_id;
   await tg(env, 'answerCallbackQuery', { callback_query_id: query.id });
 
+  // Кнопки контекста: поездка, город, дата, подтверждение удаления
+  if (['trip', 'city', 'date', 'del'].includes(action)) {
+    if (!role || role === 'guest') {
+      await tg(env, 'sendMessage', { chat_id: chatId, text: 'Ваша роль — guest: посты проходят модерацию.' });
+      return;
+    }
+    if (action === 'trip') {
+      const trip = (await getTrips(env)).find((t) => t.id === value);
+      if (trip) await selectTrip(env, chatId, trip, messageId);
+      return;
+    }
+    if (action === 'city') {
+      const ctx = await getCtx(env, chatId);
+      const trip = (await getTrips(env)).find((t) => t.id === ctx.trip);
+      const city = trip?.cities.find((c) => c.slug === value);
+      if (city) await selectCity(env, chatId, ctx, trip, city, messageId);
+      return;
+    }
+    if (action === 'date') {
+      const ctx = await getCtx(env, chatId);
+      if (value === 'today') {
+        delete ctx.dateOverride;
+        await setCtx(env, chatId, ctx);
+        await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: '✅ Дата постов: сегодня.' });
+      } else if (value === 'yesterday') {
+        const offset = Number(env.TZ_OFFSET_HOURS ?? 4);
+        ctx.dateOverride = new Date((Date.now() / 1000 + offset * 3600 - 86400) * 1000).toISOString().slice(0, 10);
+        await setCtx(env, chatId, ctx);
+        await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: `✅ Дата постов: ${ctx.dateOverride} (вчера).` });
+      }
+      return;
+    }
+    if (action === 'del') {
+      if (value === 'no') {
+        await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: 'Отменено.' });
+      } else {
+        await performDelete(env, chatId, value, messageId);
+      }
+      return;
+    }
+  }
+
+  // Модерация постов guest — только админ
+  if (role !== 'admin') {
+    await tg(env, 'sendMessage', { chat_id: chatId, text: 'Только для admin' });
+    return;
+  }
+  const pendingId = value;
+  const pending = await env.BLOG_KV.get(`pending:${pendingId}`, 'json');
+
   if (!pending) {
-    await tg(env, 'editMessageText', { chat_id: query.message.chat.id, message_id: query.message.message_id, text: '⌛ Заявка протухла (24 ч).' });
+    await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: '⌛ Заявка протухла (24 ч).' });
     return;
   }
   await env.BLOG_KV.delete(`pending:${pendingId}`);
 
   if (action === 'ok') {
-    await tg(env, 'editMessageText', { chat_id: query.message.chat.id, message_id: query.message.message_id, text: `⏳ Публикую заявку ${pendingId}…` });
+    await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: `⏳ Публикую заявку ${pendingId}…` });
     await publish(env, pending.chatId, pending);
   } else {
-    await tg(env, 'editMessageText', { chat_id: query.message.chat.id, message_id: query.message.message_id, text: `❌ Заявка ${pendingId} отклонена.` });
+    await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: `❌ Заявка ${pendingId} отклонена.` });
     await send(env, pending.chatId, '❌ Пост не прошёл модерацию.');
   }
 }
@@ -331,8 +470,20 @@ async function handleCallback(query, env) {
 
 async function publish(env, chatId, { items, caption, messageDate }) {
   const ctx = await getCtx(env, chatId);
-  if (!ctx.trip) { await send(env, chatId, '⚠️ Установите поездку: /trip <id>'); return; }
-  if (!ctx.city) { await send(env, chatId, '⚠️ Установите город: /city <название>'); return; }
+  const trips = await getTrips(env);
+  if (!ctx.trip) {
+    await send(env, chatId, 'Сначала выберите поездку (пост пока не отправлен — пришлите его ещё раз после выбора):', {
+      reply_markup: inlineButtons(trips.map((t) => [{ text: t.title, callback_data: `trip:${t.id}` }])),
+    });
+    return;
+  }
+  if (!ctx.city) {
+    const trip = trips.find((t) => t.id === ctx.trip);
+    await send(env, chatId, `Выберите город для «${trip?.title ?? ctx.trip}»:`, {
+      reply_markup: inlineButtons((trip?.cities ?? []).map((c) => [{ text: c.name, callback_data: `city:${c.slug}` }])),
+    });
+    return;
+  }
 
   const { tags, best, title, body } = parseCaption(caption, messageDate);
   const date = ctx.dateOverride ?? formatDate(messageDate, env);
@@ -637,8 +788,8 @@ async function tg(env, method, payload) {
   return data.result;
 }
 
-async function send(env, chatId, text) {
-  return tg(env, 'sendMessage', { chat_id: chatId, text, disable_web_page_preview: true });
+async function send(env, chatId, text, extra = {}) {
+  return tg(env, 'sendMessage', { chat_id: chatId, text, disable_web_page_preview: true, ...extra });
 }
 
 async function downloadTgFile(env, filePath) {
