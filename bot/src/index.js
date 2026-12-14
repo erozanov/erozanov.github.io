@@ -230,6 +230,20 @@ async function handleCommand(env, msg, text, role) {
     case 'reset': {
       const history = await getHistory(env, chatId);
       if (history.length === 0) { await send(env, chatId, 'Нечего удалять — история пуста.'); return; }
+      if (!arg) {
+        // Выбор поста кнопками: последние 5 публикаций
+        const recent = history.slice(-5).reverse();
+        await send(env, chatId, 'Выберите пост для удаления (последние 5):', {
+          reply_markup: inlineButtons([
+            ...recent.map((h) => [{
+              text: `🗑 ${formatDate(new Date(`${h.date}T00:00:00Z`).getTime() / 1000, env)} · ${h.title.slice(0, 40)}`,
+              callback_data: `delpick:${h.momentId}`,
+            }]),
+            [{ text: 'Отмена', callback_data: 'delpick:no' }],
+          ]),
+        });
+        return;
+      }
       const n = Math.max(1, parseInt(arg, 10) || 1);
       const entry = history[history.length - n];
       if (!entry) { await send(env, chatId, `Нет поста №${n} с конца (в истории ${history.length}).`); return; }
@@ -402,9 +416,18 @@ async function handleCallback(query, env) {
   await tg(env, 'answerCallbackQuery', { callback_query_id: query.id });
 
   // Кнопки контекста: поездка, город, дата, подтверждение удаления
-  if (['trip', 'city', 'date', 'del'].includes(action)) {
+  if (['trip', 'city', 'date', 'del', 'delpick'].includes(action)) {
     if (!role || role === 'guest') {
       await tg(env, 'sendMessage', { chat_id: chatId, text: 'Ваша роль — guest: посты проходят модерацию.' });
+      return;
+    }
+    if (action === 'delpick') {
+      if (value === 'no') {
+        await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: 'Отменено.' });
+      } else {
+        // Выбор конкретного поста из списка — это уже явное намерение удалить
+        await performDelete(env, chatId, value, messageId);
+      }
       return;
     }
     if (action === 'trip') {
