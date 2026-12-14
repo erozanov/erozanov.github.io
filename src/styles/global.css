@@ -1897,23 +1897,26 @@ button.text-link {
 
 .view-switcher {
   display: flex;
-  width: fit-content;
-  gap: 4px;
-  margin-top: 28px;
+  margin-top: 24px;
+}
+
+.view-switcher-track {
+  display: inline-flex;
+  gap: 2px;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--surface-soft);
 }
 
 .view-tab {
-  padding: 9px 22px;
+  padding: 8px 22px;
   border-radius: 999px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.02em;
-  transition: background-color 160ms ease, color 160ms ease;
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
 }
 
 .view-tab:hover {
@@ -1921,23 +1924,43 @@ button.text-link {
 }
 
 .view-tab.is-active {
-  background: var(--accent);
-  color: #ffffff;
+  background: var(--surface);
+  color: var(--accent-dark);
+  box-shadow: 0 2px 8px rgba(30, 48, 72, 0.1);
 }
 
-.view-switcher + .home-intro {
+.view-switcher + .view-pane .home-intro {
   padding-top: 36px;
 }
 
+.view-pane:not([hidden]) {
+  animation: view-in 180ms ease;
+}
+
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.view-switcher + .view-pane .feed-page {
+  padding-top: 32px;
+}
+
 @media (max-width: 700px) {
-  .view-switcher {
-    width: calc(100% - var(--gutter) * 2);
-    margin-top: 20px;
+  .view-switcher-track {
+    display: flex;
+    width: 100%;
   }
 
   .view-tab {
     flex: 1;
-    padding: 9px 12px;
+    padding: 8px 12px;
     text-align: center;
   }
 }

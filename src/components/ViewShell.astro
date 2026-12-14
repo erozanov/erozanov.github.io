@@ -1,0 +1,69 @@
+---
+import ViewSwitcher from './ViewSwitcher.astro';
+import HomeView from './views/HomeView.astro';
+import FeedView from './views/FeedView.astro';
+
+interface Props {
+  current: 'home' | 'feed';
+}
+
+const { current } = Astro.props;
+---
+
+<div data-view-shell data-current-view={current}>
+  <ViewSwitcher current={current} />
+  <div class="view-pane" data-view-pane="home" hidden={current !== 'home'}>
+    <HomeView />
+  </div>
+  <div class="view-pane" data-view-pane="feed" hidden={current !== 'feed'}>
+    <FeedView />
+  </div>
+</div>
+
+<script>
+  const shell = document.querySelector<HTMLElement>('[data-view-shell]');
+  if (shell) {
+    const viewShell = shell;
+    const titles: Record<string, string> = {
+      home: 'Следом — семейный архив путешествий',
+      feed: 'Лента — Следом',
+    };
+    const hrefs: Record<string, string> = { home: '/', feed: '/feed/' };
+    const tabs = shell.querySelectorAll<HTMLElement>('[data-view-tab]');
+    const panes = shell.querySelectorAll<HTMLElement>('[data-view-pane]');
+    const scrollPositions: Record<string, number> = {};
+    let active = viewShell.dataset.currentView ?? 'home';
+
+    function setView(next: string, updateUrl: boolean) {
+      if (!titles[next] || next === active) return;
+      scrollPositions[active] = window.scrollY;
+      active = next;
+      viewShell.dataset.currentView = next;
+
+      panes.forEach((pane) => {
+        pane.hidden = pane.dataset.viewPane !== next;
+      });
+      tabs.forEach((tab) => {
+        const isActive = tab.dataset.viewTab === next;
+        tab.classList.toggle('is-active', isActive);
+        tab.setAttribute('aria-selected', String(isActive));
+      });
+
+      document.title = titles[next];
+      if (updateUrl) window.history.pushState({ view: next }, '', hrefs[next]);
+      window.scrollTo(0, scrollPositions[next] ?? 0);
+    }
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', (event) => {
+        event.preventDefault();
+        setView(tab.dataset.viewTab ?? 'home', true);
+      });
+    });
+
+    window.addEventListener('popstate', () => {
+      const target = window.location.pathname.startsWith('/feed') ? 'feed' : 'home';
+      if (target !== active) setView(target, false);
+    });
+  }
+</script>
