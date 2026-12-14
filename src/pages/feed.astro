@@ -8,6 +8,7 @@ import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import GalleryDialog from '../components/GalleryDialog.astro';
 import type { GallerySlide } from '../components/GalleryDialog.astro';
+import ViewSwitcher from '../components/ViewSwitcher.astro';
 import { mediaSrc } from '../utils/media';
 
 const trips = await getCollection('trips', ({ data }) => data.status === 'published');
@@ -83,6 +84,7 @@ const countByYear = new Map(years.map((year) => [year, tiles.filter((t) => t.yea
 <BaseLayout title="Лента — Следом" description="Общая лента всех фото и видео из семейного архива путешествий.">
   <SiteHeader />
   <main id="main-content">
+    <ViewSwitcher current="feed" />
     <section class="feed-page section-shell" aria-labelledby="feed-title">
       <div class="section-heading">
         <div>

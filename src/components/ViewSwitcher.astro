@@ -1,0 +1,25 @@
+---
+interface Props {
+  current: 'home' | 'feed';
+}
+
+const { current } = Astro.props;
+
+const views = [
+  { id: 'home', label: 'Главная', href: '/' },
+  { id: 'feed', label: 'Лента', href: '/feed/' },
+  // Новые виды добавляются сюда + страницей по своему маршруту
+];
+---
+
+<nav class="view-switcher section-shell" aria-label="Вид главной страницы">
+  {views.map((view) => (
+    <a
+      href={view.href}
+      class:list={['view-tab', { 'is-active': current === view.id }]}
+      aria-current={current === view.id ? 'page' : undefined}
+    >
+      {view.label}
+    </a>
+  ))}
+</nav>

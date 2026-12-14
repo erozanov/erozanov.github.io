@@ -7,6 +7,7 @@ import JourneyShelf from '../components/JourneyShelf.astro';
 import MediaCalendar from '../components/MediaCalendar.astro';
 import TopicMoments from '../components/TopicMoments.astro';
 import BestMoments from '../components/BestMoments.astro';
+import ViewSwitcher from '../components/ViewSwitcher.astro';
 
 const trips = (await getCollection('trips', ({ data }) => data.status === 'published')).sort(
   (a, b) => b.data.startDate.valueOf() - a.data.startDate.valueOf(),
@@ -24,6 +25,7 @@ const latestMoments = moments.filter((moment) => moment.data.trip.id === latestT
 <BaseLayout image={latestTrip.data.cover}>
   <SiteHeader />
   <main id="main-content">
+    <ViewSwitcher current="home" />
     <section class="home-intro section-shell" aria-labelledby="home-title">
       <div>
         <p class="eyebrow">Семейный архив путешествий</p>
