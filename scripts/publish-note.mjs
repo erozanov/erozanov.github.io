@@ -294,6 +294,7 @@ if (mode === 'trip') {
     + `cover: "/media/${coverKey}"\n`
     + `coverAlt: "${fields.coverAlt.replaceAll('"', "'")}"\n`
     + `featured: ${featured}\n`
+    + `tzOffset: ${fields.tzOffset ?? (isUpdate ? (readFileSync(tripFile, 'utf8').match(/^tzOffset:\s*(-?\d+)/m)?.[1] ?? '4') : '4')}\n`
     + `status: published\n`
     + `cities:\n${citiesYaml}\n`
     + `---\n\n`

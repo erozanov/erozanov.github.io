@@ -8,6 +8,7 @@ summary: "Абзаково, Банное и Магнитогорск"
 cover: "/media/absakovo2026dec-hero.jpg"
 coverAlt: "Абзаково общий план горнолыжки"
 featured: false
+tzOffset: 5
 status: published
 cities:
   - name: "Абзаково"

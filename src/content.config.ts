@@ -14,6 +14,7 @@ const trips = defineCollection({
     cover: z.string(),
     coverAlt: z.string(),
     featured: z.boolean().default(false),
+    tzOffset: z.number().min(-12).max(14).default(4),
     status: z.enum(['draft', 'published']).default('published'),
     cities: z.array(
       z.object({

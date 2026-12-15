@@ -128,7 +128,8 @@ async function handleCommand(env, msg, text, role) {
       let help = 'Привет! Публикуем моменты в блог «Следом» — без запоминания команд, всё кнопками:\n\n'
         + '🗂 Поездка → выберите поездку\n'
         + '🏙 Город → выберите город\n'
-        + '📅 Дата → сегодня или задним числом\n'
+        + '📅 Дата → сегодня или задним числом для новых постов\n'
+        + '✏️ /setdate → изменить дату уже опубликованного поста\n'
         + '🗑 Удалить пост → убрать последний пост\n\n'
         + 'Отправляйте фото/видео с подписью: короткая подпись — заголовок, первая фраза абзаца — заголовок заметки. Хэштеги → теги, ⭐ — лучший кадр.\n'
         + 'Ответьте на «✅ Опубликовано» новым текстом — обновлю пост.';
@@ -202,10 +203,11 @@ async function handleCommand(env, msg, text, role) {
     case 'date': {
       const ctx = await getCtx(env, chatId);
       if (!arg) {
-        await send(env, chatId, 'Дата следующих постов (или напишите /date ГГГГ-ММ-ДД):', {
+        await send(env, chatId, 'Дата для СЛЕДУЮЩИХ постов (или напишите /date ГГГГ-ММ-ДД):', {
           reply_markup: inlineButtons([
             [{ text: 'Сегодня', callback_data: 'date:today' }],
             [{ text: 'Вчера', callback_data: 'date:yesterday' }],
+            [{ text: '✏️ Изменить дату уже опубликованного поста', callback_data: 'sd:pick' }],
           ]),
         });
         return;
@@ -213,7 +215,7 @@ async function handleCommand(env, msg, text, role) {
       if (arg === 'сегодня') {
         delete ctx.dateOverride;
         await setCtx(env, chatId, ctx);
-        await send(env, chatId, '✅ Дата снова — сегодняшняя.');
+        await send(env, chatId, '✅ Дата следующих постов — сегодняшняя.');
         return;
       }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(arg)) {
@@ -223,6 +225,26 @@ async function handleCommand(env, msg, text, role) {
       ctx.dateOverride = arg;
       await setCtx(env, chatId, ctx);
       await send(env, chatId, `✅ Дата следующих постов: ${arg}`);
+      return;
+    }
+
+    case 'setdate': {
+      const history = await getHistory(env, chatId);
+      if (history.length === 0) { await send(env, chatId, 'Постов пока нет — нечего редактировать.'); return; }
+      if (!arg) {
+        await sendSetDateList(env, chatId, history);
+        return;
+      }
+      const parts = arg.split(/\s+/);
+      const n = parts.length === 2 && /^\d+$/.test(parts[0]) ? parseInt(parts[0], 10) : 1;
+      const newDate = parts.length === 2 && /^\d+$/.test(parts[0]) ? parts[1] : parts[0];
+      const entry = history[history.length - n];
+      if (!entry) { await send(env, chatId, `Нет поста №${n} с конца.`); return; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) {
+        await send(env, chatId, 'Формат: /setdate ГГГГ-ММ-ДД (или /setdate 2 2026-12-12 для второго поста с конца).');
+        return;
+      }
+      await performSetDate(env, chatId, entry.momentId, newDate);
       return;
     }
 
@@ -379,7 +401,124 @@ async function performDelete(env, chatId, momentId, messageId = null) {
   }
 }
 
-// ─── Модерация (guest → admin) ───────────────────────────────────────────────
+// ─── Изменение даты поста (/setdate) ─────────────────────────────────────────
+
+async function sendSetDateList(env, chatId, history = null, messageId = null) {
+  const items = history ?? (await getHistory(env, chatId));
+  if (items.length === 0) {
+    await send(env, chatId, 'Постов пока нет.');
+    return;
+  }
+  const recent = items.slice(-5).reverse();
+  const text = 'Выберите пост, дату которого изменить:';
+  const markup = {
+    reply_markup: inlineButtons([
+      ...recent.map((h) => [{ text: `📅 ${h.date} · ${h.title.slice(0, 38)}`, callback_data: `sd:${h.momentId}` }]),
+      [{ text: 'Отмена', callback_data: 'sd:no' }],
+    ]),
+  };
+  if (messageId) {
+    await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text, ...markup });
+  } else {
+    await send(env, chatId, text, markup);
+  }
+}
+
+async function performSetDate(env, chatId, momentId, newDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) {
+    await send(env, chatId, 'Дата должна быть в формате ГГГГ-ММ-ДД.');
+    return;
+  }
+  const history = await getHistory(env, chatId);
+  const entry = history.find((h) => h.momentId === momentId);
+  if (!entry) {
+    await send(env, chatId, 'Пост не найден в последних 20 публикациях.');
+    return;
+  }
+  try {
+    let momentPath = `src/content/moments/${entry.momentId}.md`;
+    let file = await ghGetJson(env, momentPath);
+    if (!file) {
+      const dir = (await ghGetJson(env, 'src/content/moments')) ?? [];
+      for (const f of dir.filter((x) => x.name.endsWith('.md'))) {
+        const content = await (await fetch(f.download_url)).text();
+        if ((entry.mediaKeys ?? []).some((key) => content.includes(key))) {
+          momentPath = `src/content/moments/${f.name}`;
+          file = { content, sha: f.sha };
+          break;
+        }
+      }
+    }
+    if (!file) { await send(env, chatId, 'Файл поста не найден в репозитории.'); return; }
+
+    // Меняем только date: в frontmatter — имя файла и ссылки остаются прежними.
+    const decoded = typeof file.content === 'string'
+      ? file.content
+      : new TextDecoder().decode(Uint8Array.from(atob(file.content.replace(/\n/g, '')), (c) => c.charCodeAt(0)));
+    const updated = decoded.replace(/^(---\n[\s\S]*?)\ndate:\s*[^\n]+/m, `$1\ndate: ${newDate}`);
+    if (updated === decoded) {
+      await send(env, chatId, 'В файле поста нет поля date — не смог изменить.');
+      return;
+    }
+    await ghPutFile(
+      env,
+      momentPath,
+      bufToBase64(new TextEncoder().encode(updated).buffer),
+      `Дата момента «${entry.title}»: ${entry.date} → ${newDate}`,
+      file.sha,
+    );
+
+    entry.date = newDate;
+    await pushHistoryEntry(env, chatId, entry);
+    await send(env, chatId, `📅 Дата поста «${entry.title}» изменена: ${entry.date} → ${newDate}. Деплой ~1 мин.`);
+  } catch (err) {
+    await send(env, chatId, `❌ Не удалось изменить дату: ${String(err.message ?? err).slice(0, 200)}`);
+  }
+}
+
+// ─── Изменение даты поста (/setdate) — обработчики кнопок ───────────────────
+
+async function handleSetDateCallback(env, action, value, chatId, messageId) {
+  if (action === 'sd') {
+    if (value === 'pick') {
+      await sendSetDateList(env, chatId, null, messageId);
+      return true;
+    }
+    if (value === 'no') {
+      await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: 'Отменено.' });
+      return true;
+    }
+    const [momentId, preset] = value.split(':');
+    if (!preset) {
+      await tg(env, 'editMessageText', {
+        chat_id: chatId,
+        message_id: messageId,
+        text: 'Новая дата для поста (или напишите /setdate ГГГГ-ММ-ДД):',
+        reply_markup: inlineButtons([
+          [{ text: 'Сегодня', callback_data: `sd:${momentId}:today` }],
+          [{ text: 'Вчера', callback_data: `sd:${momentId}:yesterday` }],
+          [{ text: '← Выбрать другой пост', callback_data: 'sd:pick' }],
+        ]),
+      });
+      return true;
+    }
+    const history = await getHistory(env, chatId);
+    const entry = history.find((h) => h.momentId === momentId);
+    if (!entry) {
+      await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: 'Пост не найден.' });
+      return true;
+    }
+    const trip = (await getTrips(env)).find((t) => t.id === entry.tripId);
+    const offset = Number(trip?.tzOffset ?? env.TZ_OFFSET_HOURS ?? 4);
+    const nowSec = Math.floor(Date.now() / 1000) + offset * 3600;
+    const daysBack = preset === 'today' ? 0 : 1;
+    const newDate = new Date((nowSec - daysBack * 86400) * 1000).toISOString().slice(0, 10);
+    await performSetDate(env, chatId, momentId, newDate);
+    return true;
+  }
+  return false;
+}
+
 
 async function submitForApproval(env, msg, text) {
   const item = extractMedia(msg);
@@ -414,6 +553,15 @@ async function handleCallback(query, env) {
   const chatId = query.message.chat.id;
   const messageId = query.message.message_id;
   await tg(env, 'answerCallbackQuery', { callback_query_id: query.id });
+
+  if (action === 'sd') {
+    if (!role || role === 'guest') {
+      await tg(env, 'sendMessage', { chat_id: chatId, text: 'Ваша роль — guest: посты проходят модерацию.' });
+      return;
+    }
+    await handleSetDateCallback(env, action, value, chatId, messageId);
+    return;
+  }
 
   // Кнопки контекста: поездка, город, дата, подтверждение удаления
   if (['trip', 'city', 'date', 'del', 'delpick'].includes(action)) {
@@ -509,7 +657,10 @@ async function publish(env, chatId, { items, caption, messageDate }) {
   }
 
   const { tags, best, title, body } = parseCaption(caption, messageDate);
-  const date = ctx.dateOverride ?? formatDate(messageDate, env);
+  const currentTrip = trips.find((t) => t.id === ctx.trip);
+  const date = ctx.dateOverride ?? formatDate(messageDate, {
+    TZ_OFFSET_HOURS: currentTrip?.tzOffset ?? env.TZ_OFFSET_HOURS,
+  });
   const media = [];
 
   try {
@@ -790,9 +941,10 @@ async function getTrips(env) {
     const res = await fetch(file.download_url);
     const md = await res.text();
     const title = md.match(/^title:\s*"(.+)"/m)?.[1] ?? file.name;
+    const tzOffset = Number(md.match(/^tzOffset:\s*(-?\d+(?:\.\d+)?)/m)?.[1] ?? env.TZ_OFFSET_HOURS ?? 4);
     const cities = [...md.matchAll(/- name:\s*"(.+?)"[\s\S]*?slug:\s*"(.+?)"/g)]
       .map((m) => ({ name: m[1], slug: m[2] }));
-    trips.push({ id: file.name.replace(/\.md$/, ''), title, cities });
+    trips.push({ id: file.name.replace(/\.md$/, ''), title, cities, tzOffset });
   }
   await env.BLOG_KV.put('trips-cache', JSON.stringify(trips), { expirationTtl: 3600 });
   return trips;
