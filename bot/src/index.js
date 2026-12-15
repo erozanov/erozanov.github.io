@@ -229,6 +229,18 @@ async function handleCommand(env, msg, text, role) {
     }
 
     case 'setdate': {
+      // Ответ на сообщение бота о посте + дата → правим именно тот пост
+      if (msg.reply_to_message) {
+        const replied = await findHistoryByBotMessage(env, chatId, msg.reply_to_message.message_id);
+        if (replied) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(arg)) {
+            await performSetDate(env, chatId, replied.momentId, arg);
+          } else {
+            await sendSetDateOptions(env, chatId, replied.momentId, null);
+          }
+          return;
+        }
+      }
       const history = await getHistory(env, chatId);
       if (history.length === 0) { await send(env, chatId, 'Постов пока нет — нечего редактировать.'); return; }
       if (!arg) {
@@ -478,6 +490,22 @@ async function performSetDate(env, chatId, momentId, newDate) {
 
 // ─── Изменение даты поста (/setdate) — обработчики кнопок ───────────────────
 
+async function sendSetDateOptions(env, chatId, momentId, messageId = null) {
+  const text = 'Новая дата для поста (или напишите /setdate ГГГГ-ММ-ДД):';
+  const markup = {
+    reply_markup: inlineButtons([
+      [{ text: 'Сегодня', callback_data: `sd:${momentId}:today` }],
+      [{ text: 'Вчера', callback_data: `sd:${momentId}:yesterday` }],
+      [{ text: '← Выбрать другой пост', callback_data: 'sd:pick' }],
+    ]),
+  };
+  if (messageId) {
+    await tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text, ...markup });
+  } else {
+    await send(env, chatId, text, markup);
+  }
+}
+
 async function handleSetDateCallback(env, action, value, chatId, messageId) {
   if (action === 'sd') {
     if (value === 'pick') {
@@ -490,16 +518,7 @@ async function handleSetDateCallback(env, action, value, chatId, messageId) {
     }
     const [momentId, preset] = value.split(':');
     if (!preset) {
-      await tg(env, 'editMessageText', {
-        chat_id: chatId,
-        message_id: messageId,
-        text: 'Новая дата для поста (или напишите /setdate ГГГГ-ММ-ДД):',
-        reply_markup: inlineButtons([
-          [{ text: 'Сегодня', callback_data: `sd:${momentId}:today` }],
-          [{ text: 'Вчера', callback_data: `sd:${momentId}:yesterday` }],
-          [{ text: '← Выбрать другой пост', callback_data: 'sd:pick' }],
-        ]),
-      });
+      await sendSetDateOptions(env, chatId, momentId, messageId);
       return true;
     }
     const history = await getHistory(env, chatId);
