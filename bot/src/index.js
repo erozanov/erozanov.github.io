@@ -456,22 +456,30 @@ async function performSetDate(env, chatId, momentId, newDate) {
         const content = await (await fetch(f.download_url)).text();
         if ((entry.mediaKeys ?? []).some((key) => content.includes(key))) {
           momentPath = `src/content/moments/${f.name}`;
-          file = { content, sha: f.sha };
+          file = { content, sha: f.sha, rawText: true };
           break;
         }
       }
     }
     if (!file) { await send(env, chatId, 'Файл поста не найден в репозитории.'); return; }
 
-    // Меняем только date: в frontmatter — имя файла и ссылки остаются прежними.
-    const decoded = typeof file.content === 'string'
+    // GitHub Contents API отдаёт content в base64 (либо rawText из fallback-поиска).
+    const decoded = file.rawText
       ? file.content
-      : new TextDecoder().decode(Uint8Array.from(atob(file.content.replace(/\n/g, '')), (c) => c.charCodeAt(0)));
-    const updated = decoded.replace(/^(---\n[\s\S]*?)\ndate:\s*[^\n]+/m, `$1\ndate: ${newDate}`);
-    if (updated === decoded) {
+      : new TextDecoder().decode(
+          Uint8Array.from(atob(String(file.content ?? '').replace(/\s/g, '')), (c) => c.charCodeAt(0)),
+        );
+    const fmMatch = decoded.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (!fmMatch) {
+      await send(env, chatId, 'Не найден frontmatter в файле поста.');
+      return;
+    }
+    const fmUpdated = fmMatch[1].replace(/^date:[^\r\n]*/m, `date: ${newDate}`);
+    if (fmUpdated === fmMatch[1]) {
       await send(env, chatId, 'В файле поста нет поля date — не смог изменить.');
       return;
     }
+    const updated = decoded.replace(fmMatch[0], () => `---\n${fmUpdated}\n---`);
     await ghPutFile(
       env,
       momentPath,
