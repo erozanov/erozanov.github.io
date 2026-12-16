@@ -176,7 +176,7 @@ const { id, slides } = Astro.props;
     }
 
     slides.forEach((slide) => {
-      const items = Array.from(slide.querySelectorAll<HTMLElement>('.dialog-media > *'));
+      const items = Array.from(slide.querySelectorAll<HTMLElement>('.dialog-media > img, .dialog-media > video'));
       mediaStates.set(slide, { items, index: 0, counter: slide.querySelector<HTMLElement>('[data-media-counter]') });
       slide.querySelector('[data-media-prev]')?.addEventListener('click', () => {
         setMedia(slide, (mediaStates.get(slide)?.index ?? 0) - 1);
