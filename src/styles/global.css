@@ -2125,6 +2125,7 @@ button.text-link {
 
 .trip-day-nav a {
   display: inline-flex;
+  align-items: center;
   padding: 7px 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -2139,6 +2140,20 @@ button.text-link {
 .trip-day-nav a:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.trip-day-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-size: 9px;
+  font-weight: 700;
 }
 
 /* Теги в заметке */

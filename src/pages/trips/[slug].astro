@@ -7,7 +7,7 @@ import SiteFooter from '../../components/SiteFooter.astro';
 import MomentEntry from '../../components/MomentEntry.astro';
 import GalleryDialog from '../../components/GalleryDialog.astro';
 import TravelMap from '../../components/TravelMap.astro';
-import { formatDateRange, pluralize, tripDuration } from '../../utils/dates';
+import { formatDate, formatDateRange, pluralize, tripDuration } from '../../utils/dates';
 import { mediaSrc } from '../../utils/media';
 
 interface Props {
@@ -77,11 +77,34 @@ const tripDayNumber = (date: Date) => {
   const utc = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
   return Math.round((utc - tripStartUtc) / 86_400_000) + 1;
 };
-const dayNav = sortedMoments.map((moment) => ({
-  id: moment.id,
-  label: `День ${tripDayNumber(moment.data.date)}`,
-  city: moment.data.city,
-}));
+const dayMap = new Map<number, {
+  number: number;
+  date: Date;
+  firstMomentId: string;
+  cities: string[];
+  count: number;
+}>();
+for (const moment of sortedMoments) {
+  const day = tripDayNumber(moment.data.date);
+  const entry = dayMap.get(day);
+  if (entry) {
+    entry.count += 1;
+    if (!entry.cities.includes(moment.data.city)) entry.cities.push(moment.data.city);
+  } else {
+    dayMap.set(day, {
+      number: day,
+      date: moment.data.date,
+      firstMomentId: moment.id,
+      cities: [moment.data.city],
+      count: 1,
+    });
+  }
+}
+const dayNav = [...dayMap.values()];
+const formatDayShort = (date: Date) =>
+  new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+    .format(date)
+    .replace('.', '');
 const mediaStats = sortedMoments.reduce(
   (acc, moment) => {
     for (const item of moment.data.media) {
@@ -146,7 +169,16 @@ const mediaStats = sortedMoments.reduce(
           <span>Дни</span>
           <ol>
             {dayNav.map((day) => (
-              <li><a href={`#${day.id}`}>{day.label} · {day.city}</a></li>
+              <li>
+                <a
+                  href={`#${day.firstMomentId}`}
+                  title={`${formatDate(day.date)} · ${day.cities.join(' → ')}`}
+                  aria-label={`День ${day.number}, ${formatDate(day.date)}: ${day.cities.join(', ')}`}
+                >
+                  День {day.number} · {formatDayShort(day.date)}
+                  {day.count > 1 && <span class="trip-day-count" aria-hidden="true">{day.count}</span>}
+                </a>
+              </li>
             ))}
           </ol>
         </div>
