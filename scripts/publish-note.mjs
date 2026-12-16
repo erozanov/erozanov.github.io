@@ -24,6 +24,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import exifr from 'exifr';
 
 const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const config = {
@@ -315,12 +316,70 @@ if (mode === 'trip') {
   process.exit(0);
 }
 
+// ─── EXIF: GPS и дата съёмки из исходников ───────────────────────────────────
+
+function haversineKm(a, b) {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const s =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+
+function localDateString(d) {
+  if (!(d instanceof Date) || Number.isNaN(d.valueOf())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseIso6709(str) {
+  const m = String(str).match(/([+-]\d{1,2}\.\d{3,7})([+-]\d{1,3}\.\d{3,7})\//);
+  if (!m) return null;
+  const lat = parseFloat(m[1]);
+  const lng = parseFloat(m[2]);
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+}
+
+async function extractExif(srcFile) {
+  const full = path.join(noteDir, srcFile);
+  if (!existsSync(full)) return {};
+  const ext = path.extname(srcFile).toLowerCase();
+  try {
+    if (['.mp4', '.mov', '.webm'].includes(ext)) {
+      const out = execFileSync('ffprobe', ['-v', 'quiet', '-show_format', '-show_streams', '-of', 'json', full], { encoding: 'utf8' });
+      const data = JSON.parse(out);
+      const tags = {
+        ...(data.format?.tags ?? {}),
+        ...Object.fromEntries((data.streams ?? []).flatMap((s) => Object.entries(s.tags ?? {}))),
+      };
+      for (const value of Object.values(tags)) {
+        const gps = parseIso6709(value);
+        if (gps) return { location: gps };
+      }
+      return {};
+    }
+    const data = await exifr.parse(full, { gps: true });
+    if (!data) return {};
+    const location = Number.isFinite(data.latitude) && Number.isFinite(data.longitude)
+      ? { lat: data.latitude, lng: data.longitude }
+      : null;
+    const captured = data.DateTimeOriginal ?? data.CreateDate;
+    return { location, exifDate: localDateString(captured) };
+  } catch (err) {
+    console.warn(`! EXIF из «${srcFile}» не прочитан: ${err.message}`);
+    return {};
+  }
+}
+
 // ─── Режим MOMENT: добавить заметку в поездку ────────────────────────────────
 
-for (const key of ['trip', 'city', 'title', 'date']) {
+for (const key of ['trip', 'title']) {
   if (!fields[key]) fail(`В frontmatter нет поля «${key}». См. PUBLISHING.md.`);
 }
-if (!/^\d{4}-\d{2}-\d{2}$/.test(fields.date)) fail(`Дата «${fields.date}» не в формате YYYY-MM-DD.`);
 
 // Поиск поездки
 const tripsDir = path.join(repoRoot, 'src/content/trips');
@@ -333,32 +392,56 @@ if (!tripFile) {
 const tripId = tripFile.replace(/\.md$/, '');
 const tripSource = readFileSync(path.join(tripsDir, tripFile), 'utf8');
 
-// Поиск города
-const cityBlock = tripSource.match(
-  new RegExp(`- name:\\s*"${fields.city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?(?=\\n  - name:|\\n---)`),
-);
-if (!cityBlock) {
-  fail(
-    `Город «${fields.city}» не найден в поездке «${tripId}». `
-    + `Добавьте в src/content/trips/${tripFile} блок:\n`
-    + `  - name: "${fields.city}"\n    slug: "…"\n    tagline: "…"\n    image: "…"\n    imageAlt: "…"\n    coordinates: { lat: …, lng: … }`,
-  );
-}
-const citySlug = cityBlock[0].match(/slug:\s*"([^"]+)"/)?.[1];
-if (!citySlug) fail(`У города «${fields.city}» не указан slug в ${tripFile}.`);
+// Города поездки (с координатами — для авто-города по GPS)
+const tripCities = [...tripSource.matchAll(/- name:\s*"(.+?)"[\s\S]*?slug:\s*"(.+?)"[\s\S]*?coordinates:\s*\{\s*lat:\s*(-?[\d.]+),\s*lng:\s*(-?[\d.]+)\s*\}/g)]
+  .map((m) => ({ name: m[1], slug: m[2], coordinates: { lat: parseFloat(m[3]), lng: parseFloat(m[4]) } }));
 
 // Медиа
 const embeds = [...bodyRaw.matchAll(/!\[\[([^\]|\n]+?)(?:\|([^\]\n]+))?\]\]/g)];
 const attachments = embeds.map(([, file, alias]) => ({ file: path.basename(file.trim()), alt: (alias ?? '').trim() }));
 if (attachments.length === 0) fail('В заметке нет вложений ![[...]] — нечего публиковать.');
 
-const dateCompact = fields.date.replaceAll('-', '');
+// EXIF первого вложения с GPS (приоритет фото)
+let exif = {};
+for (const att of attachments) {
+  const probe = await extractExif(att.file);
+  if (probe.location) { exif = probe; break; }
+  exif = { ...exif, ...probe };
+}
+
+const date = fields.date ?? exif.exifDate;
+if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+  fail(`Укажите date в формате YYYY-MM-DD${exif.exifDate ? '' : ' (EXIF даты нет)'}.`);
+}
+
+// Город: явно из заметки или авто по близости к GPS (до 60 км)
+let citySlug = fields.city
+  ? tripCities.find((c) => c.name === fields.city)?.slug
+  : null;
+if (fields.city && !citySlug) {
+  fail(`Город «${fields.city}» не найден в поездке «${tripId}». Доступны: ${tripCities.map((c) => c.name).join(', ')}.`);
+}
+if (!fields.city && exif.location) {
+  const nearest = tripCities
+    .map((c) => ({ city: c, km: haversineKm(exif.location, c.coordinates) }))
+    .sort((a, b) => a.km - b.km)[0];
+  if (nearest && nearest.km <= 60) {
+    citySlug = nearest.city.slug;
+    console.log(`📍 Авто-город по GPS: ${nearest.city.name} (${nearest.km.toFixed(1)} км)`);
+  } else {
+    fail(`Город не указан, а ближайший город поездки дальше 60 км (${nearest?.km.toFixed(0)} км). Укажите city.`);
+  }
+}
+if (!citySlug) fail('Укажите city (или пришлите фото с GPS-координатами).');
+const cityName = tripCities.find((c) => c.slug === citySlug).name;
+
+const dateCompact = date.replaceAll('-', '');
 const media = [];
 
 attachments.forEach((att, index) => {
   const ext = path.extname(att.file).toLowerCase();
   const isVideo = ['.mp4', '.mov', '.webm'].includes(ext);
-  const key = `${tripId}/${citySlug}/${fields.date}-${String(index + 1).padStart(2, '0')}${isVideo ? '.mp4' : ext}`;
+  const key = `${tripId}/${citySlug}/${date}-${String(index + 1).padStart(2, '0')}${isVideo ? '.mp4' : ext}`;
 
   if (isVideo) {
     processVideo(att.file, key);
@@ -393,9 +476,10 @@ const moment =
   `---\n`
   + `title: "${fields.title.replaceAll('"', "'")}"\n`
   + `trip: ${tripId}\n`
-  + `city: "${fields.city}"\n`
+  + `city: "${cityName}"\n`
   + `citySlug: ${citySlug}\n`
-  + `date: ${fields.date}\n`
+  + `date: ${date}\n`
+  + (exif.location ? `location: { lat: ${exif.location.lat}, lng: ${exif.location.lng} }\n` : '')
   + `tags: [${tags.join(', ')}]\n`
   + `media:\n`
   + media
@@ -418,7 +502,7 @@ gitPush(`Публикация: ${fields.title} (${momentId})`);
 // Отметка в исходной заметке
 const publishedUrl = `https://erozanov.github.io/trips/${tripId}/#${momentId}`;
 const mark =
-  `\n\n---\n\nstatus: опубликовано\npublished: ${fields.date}\nurl: ${publishedUrl}\n`
+  `\n\n---\n\nstatus: опубликовано\npublished: ${date}\nurl: ${publishedUrl}\n`
   + `media:\n${media.map((m) => `  - "${m.src}"`).join('\n')}\n`;
 writeFileSync(notePath, raw.replace(/^(---\n[\s\S]*?)\nstatus:\s*готово/, '$1\nstatus: опубликовано') + mark);
 console.log(`✓ Готово: ${publishedUrl}`);

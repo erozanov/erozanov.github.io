@@ -1,3 +1,5 @@
+import piexif from 'piexifjs';
+
 /**
  * Telegram-бот блога «Следом» (Cloudflare Worker).
  *
@@ -15,6 +17,73 @@
 
 const GH_API = 'https://api.github.com';
 const MAX_TG_FILE = 20 * 1024 * 1024; // лимит скачивания Bot API
+
+// ─── EXIF / ISO6709: геометка и дата съёмки ──────────────────────────────────
+
+function dmsToDecimal(dms, ref) {
+  if (!Array.isArray(dms) || dms.length < 3) return null;
+  const num = (v) => (Array.isArray(v) ? v[0] / (v[1] || 1) : Number(v));
+  const val = num(dms[0]) + num(dms[1]) / 60 + num(dms[2]) / 3600;
+  if (!Number.isFinite(val)) return null;
+  return ref === 'S' || ref === 'W' ? -val : val;
+}
+
+function extractPhotoExif(buffer) {
+  try {
+    const bytes = new Uint8Array(buffer);
+    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null; // только JPEG
+    const dataUrl = `data:image/jpeg;base64,${bufToBase64(buffer)}`;
+    const exif = piexif.load(dataUrl);
+    const gps = exif.GPS ?? {};
+    const lat = dmsToDecimal(gps[piexif.GPSIFD.GPSLatitude], gps[piexif.GPSIFD.GPSLatitudeRef]);
+    const lng = dmsToDecimal(gps[piexif.GPSIFD.GPSLongitude], gps[piexif.GPSIFD.GPSLongitudeRef]);
+    const dt = exif.Exif?.[piexif.ExifIFD.DateTimeOriginal]
+      ?? exif.Exif?.[piexif.ExifIFD.DateTimeDigitized]
+      ?? exif['0th']?.[piexif.ImageIFD.DateTime];
+    const capturedDate = typeof dt === 'string' && /^\d{4}:\d{2}:\d{2}/.test(dt)
+      ? dt.slice(0, 10).replaceAll(':', '-')
+      : null;
+    return {
+      location: Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null,
+      capturedDate,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractVideoGps(buffer) {
+  try {
+    const bytes = new Uint8Array(buffer);
+    const size = 262144;
+    const slices = [bytes.subarray(0, size), bytes.subarray(Math.max(0, bytes.length - size))];
+    for (const chunk of slices) {
+      let text = '';
+      for (let i = 0; i < chunk.length; i += 32768) {
+        text += String.fromCharCode.apply(null, chunk.subarray(i, i + 32768));
+      }
+      const m = text.match(/([+-]\d{1,2}\.\d{4,7})([+-]\d{1,3}\.\d{4,7})\//);
+      if (m) {
+        const lat = parseFloat(m[1]);
+        const lng = parseFloat(m[2]);
+        if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng };
+      }
+    }
+  } catch {
+    // нет метки
+  }
+  return null;
+}
+
+function haversineKm(a, b) {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const s =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
 
 // ─── Точка входа ─────────────────────────────────────────────────────────────
 
@@ -132,6 +201,7 @@ async function handleCommand(env, msg, text, role) {
         + '✏️ /setdate → изменить дату уже опубликованного поста\n'
         + '🗑 Удалить пост → убрать последний пост\n\n'
         + 'Отправляйте фото/видео с подписью: короткая подпись — заголовок, первая фраза абзаца — заголовок заметки. Хэштеги → теги, ⭐ — лучший кадр.\n'
+        + '📎 Отправьте фото «как файл» (документ) — бот прочитает GPS и дату съёмки из EXIF и поставит точную метку на карте.\n'
         + 'Ответьте на «✅ Опубликовано» новым текстом — обновлю пост.';
       if (role === 'admin') help += '\n\nАдмин: /role — роли пользователей.';
       await send(env, chatId, help, { reply_markup: mainKeyboard(role) });
@@ -669,40 +739,66 @@ async function handleCallback(query, env) {
 async function publish(env, chatId, { items, caption, messageDate }) {
   const ctx = await getCtx(env, chatId);
   const trips = await getTrips(env);
+  const currentTrip = trips.find((t) => t.id === ctx.trip);
   if (!ctx.trip) {
     await send(env, chatId, 'Сначала выберите поездку (пост пока не отправлен — пришлите его ещё раз после выбора):', {
       reply_markup: inlineButtons(trips.map((t) => [{ text: t.title, callback_data: `trip:${t.id}` }])),
     });
     return;
   }
-  if (!ctx.city) {
-    const trip = trips.find((t) => t.id === ctx.trip);
-    await send(env, chatId, `Выберите город для «${trip?.title ?? ctx.trip}»:`, {
-      reply_markup: inlineButtons((trip?.cities ?? []).map((c) => [{ text: c.name, callback_data: `city:${c.slug}` }])),
-    });
-    return;
-  }
 
   const { tags, best, title, body } = parseCaption(caption, messageDate);
-  const currentTrip = trips.find((t) => t.id === ctx.trip);
-  const date = ctx.dateOverride ?? formatDate(messageDate, {
-    TZ_OFFSET_HOURS: currentTrip?.tzOffset ?? env.TZ_OFFSET_HOURS,
-  });
   const media = [];
+  let location = null;
+  let capturedDate = null;
+  let fromExif = false;
 
   try {
-    // ID момента заранее — имена медиа строим от него (без конфликтов).
-    const momentId = await uniqueMomentId(env, ctx.trip, date);
-
+    const downloaded = [];
     if (items.length > 0) await send(env, chatId, '⏳ Загружаю медиа…');
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
+    for (const item of items) {
       const file = await tg(env, 'getFile', { file_id: item.fileId });
       if (file.file_size && file.file_size > MAX_TG_FILE) {
         throw new Error(`Файл больше 20 МБ (${(file.file_size / 1048576).toFixed(1)} МБ). Сожмите заранее.`);
       }
       const buffer = await downloadTgFile(env, file.file_path);
-      const ext = item.kind === 'video' ? extFromPath(file.file_path, '.mp4') : '.jpg';
+      const exif = item.kind === 'video'
+        ? { location: extractVideoGps(buffer), capturedDate: null }
+        : extractPhotoExif(buffer);
+      if (!location && exif?.location) location = exif.location;
+      if (!capturedDate && exif?.capturedDate) capturedDate = exif.capturedDate;
+      downloaded.push({ item, filePath: file.file_path, buffer });
+    }
+
+    // Если в выбранном городе ещё не уверены — пробуем определить по GPS (до 60 км)
+    if (location && currentTrip?.cities?.length) {
+      const nearest = currentTrip.cities
+        .filter((c) => c.coordinates)
+        .map((c) => ({ city: c, km: haversineKm(location, c.coordinates) }))
+        .sort((a, b) => a.km - b.km)[0];
+      if (nearest && nearest.km <= 60 && nearest.city.slug !== ctx.city?.slug) {
+        ctx.city = { name: nearest.city.name, slug: nearest.city.slug };
+        await setCtx(env, chatId, ctx);
+      }
+    }
+
+    if (!ctx.city) {
+      await send(env, chatId, `Выберите город для «${currentTrip?.title ?? ctx.trip}» (пост пока не отправлен):`, {
+        reply_markup: inlineButtons((currentTrip?.cities ?? []).map((c) => [{ text: c.name, callback_data: `city:${c.slug}` }])),
+      });
+      return;
+    }
+
+    const date = ctx.dateOverride ?? capturedDate ?? formatDate(messageDate, {
+      TZ_OFFSET_HOURS: currentTrip?.tzOffset ?? env.TZ_OFFSET_HOURS,
+    });
+    fromExif = Boolean(!ctx.dateOverride && capturedDate) || Boolean(location);
+    const momentId = await uniqueMomentId(env, ctx.trip, date);
+
+    for (let i = 0; i < downloaded.length; i++) {
+      const { item, filePath, buffer } = downloaded[i];
+      const fallback = item.kind === 'video' ? '.mp4' : item.ext ?? '.jpg';
+      const ext = extFromPath(filePath, fallback);
       const key = `${ctx.trip}/${ctx.city.slug}/${momentId}-${String(i + 1).padStart(2, '0')}${ext}`;
       await ghPutFile(env, `public/media/${key}`, bufToBase64(buffer), `Медиа: ${key}`);
       media.push({ type: item.kind, src: key, alt: title, best: best && i === 0 });
@@ -710,13 +806,16 @@ async function publish(env, chatId, { items, caption, messageDate }) {
 
     const content = buildMoment({
       title, tripId: ctx.trip, cityName: ctx.city.name, citySlug: ctx.city.slug,
-      date, tags, media, body,
+      date, location, tags, media, body,
     });
     await ghPutFile(env, `src/content/moments/${momentId}.md`,
       bufToBase64(new TextEncoder().encode(content).buffer), `Момент: ${title} (${momentId})`);
 
     const url = `${env.SITE_URL}/trips/${ctx.trip}/#${momentId}`;
-    const sent = await send(env, chatId, `✅ Опубликовано! Деплой ~1 мин.\n${url}\n\nОтветьте на это сообщение новым текстом — обновлю пост. /delete — удалить.`);
+    const exifNote = fromExif
+      ? `\n${location ? `📍 Метка: ${location.lat.toFixed(5)}, ${location.lng.toFixed(5)} ` : ''}${!ctx.dateOverride && capturedDate ? `· дата с камеры` : ''}`
+      : '';
+    const sent = await send(env, chatId, `✅ Опубликовано! Деплой ~1 мин.\n${url}${exifNote}\n\nОтветьте на это сообщение новым текстом — обновлю пост. /delete — удалить.`);
 
     await pushHistory(env, chatId, {
       momentId,
@@ -724,6 +823,7 @@ async function publish(env, chatId, { items, caption, messageDate }) {
       cityName: ctx.city.name,
       citySlug: ctx.city.slug,
       date,
+      location,
       title,
       mediaKeys: media.map((m) => m.src),
       botMessageId: sent?.message_id,
@@ -735,8 +835,9 @@ async function publish(env, chatId, { items, caption, messageDate }) {
   }
 }
 
-function buildMoment({ title, tripId, cityName, citySlug, date, tags, media, body }) {
+function buildMoment({ title, tripId, cityName, citySlug, date, location = null, tags, media, body }) {
   const q = (s) => `"${String(s).replaceAll('"', "'")}"`;
+  const locLine = location ? `location: { lat: ${location.lat}, lng: ${location.lng} }\n` : '';
   const mediaYaml = media.length === 0
     ? 'media: []'
     : 'media:\n' + media.map((m) => {
@@ -744,7 +845,7 @@ function buildMoment({ title, tripId, cityName, citySlug, date, tags, media, bod
         if (m.best) s += '\n    best: true';
         return s;
       }).join('\n');
-  return `---\ntitle: ${q(title)}\ntrip: ${tripId}\ncity: ${q(cityName)}\ncitySlug: ${citySlug}\ndate: ${date}\ntags: [${tags.join(', ')}]\n${mediaYaml}\n---\n\n${body}\n`;
+  return `---\ntitle: ${q(title)}\ntrip: ${tripId}\ncity: ${q(cityName)}\ncitySlug: ${citySlug}\ndate: ${date}\n${locLine}tags: [${tags.join(', ')}]\n${mediaYaml}\n---\n\n${body}\n`;
 }
 
 // ─── Редактирование ──────────────────────────────────────────────────────────
@@ -758,7 +859,7 @@ async function editMoment(env, chatId, entry, newText) {
     const { tags, best, title, body } = parseCaption(newText, null);
     const current = buildMoment({
       title, tripId: entry.tripId, cityName: entry.cityName, citySlug: entry.citySlug,
-      date: entry.date, tags,
+      date: entry.date, location: entry.location ?? null, tags,
       media: (entry.mediaKeys ?? []).map((src, i) => ({ type: src.endsWith('.mp4') ? 'video' : 'photo', src, alt: title, best: best && i === 0 })),
       body,
     });
@@ -866,7 +967,8 @@ function extractMedia(msg) {
   }
   if (msg.video) return { kind: 'video', fileId: msg.video.file_id };
   if (msg.document && /\.(mp4|mov|webm|jpe?g|png)$/i.test(msg.document.file_name ?? '')) {
-    return { kind: msg.document.mime_type?.startsWith('video') ? 'video' : 'photo', fileId: msg.document.file_id };
+    const isVideo = msg.document.mime_type?.startsWith('video') || /\.(mp4|mov|webm)$/i.test(msg.document.file_name);
+    return { kind: isVideo ? 'video' : 'photo', fileId: msg.document.file_id };
   }
   return null;
 }
@@ -969,8 +1071,8 @@ async function getTrips(env) {
     const md = await res.text();
     const title = md.match(/^title:\s*"(.+)"/m)?.[1] ?? file.name;
     const tzOffset = Number(md.match(/^tzOffset:\s*(-?\d+(?:\.\d+)?)/m)?.[1] ?? env.TZ_OFFSET_HOURS ?? 4);
-    const cities = [...md.matchAll(/- name:\s*"(.+?)"[\s\S]*?slug:\s*"(.+?)"/g)]
-      .map((m) => ({ name: m[1], slug: m[2] }));
+    const cities = [...md.matchAll(/- name:\s*"(.+?)"[\s\S]*?slug:\s*"(.+?)"[\s\S]*?coordinates:\s*\{\s*lat:\s*(-?[\d.]+),\s*lng:\s*(-?[\d.]+)\s*\}/g)]
+      .map((m) => ({ name: m[1], slug: m[2], coordinates: { lat: parseFloat(m[3]), lng: parseFloat(m[4]) } }));
     trips.push({ id: file.name.replace(/\.md$/, ''), title, cities, tzOffset });
   }
   await env.BLOG_KV.put('trips-cache', JSON.stringify(trips), { expirationTtl: 3600 });

@@ -52,7 +52,7 @@ const citySections = trip.data.cities.map((city) => ({
 const cityBySlug = new Map(trip.data.cities.map((city) => [city.slug, city]));
 // Маршрут по факту: хронология моментов (честно рисует «туда-обратно»).
 const routePath = sortedMoments
-  .map((moment) => cityBySlug.get(moment.data.citySlug)?.coordinates)
+  .map((moment) => moment.data.location ?? cityBySlug.get(moment.data.citySlug)?.coordinates)
   .filter((coords): coords is { lat: number; lng: number } => Boolean(coords));
 const cityMarker = (city: (typeof trip.data.cities)[number]) => ({
   lat: city.coordinates.lat,
@@ -61,7 +61,7 @@ const cityMarker = (city: (typeof trip.data.cities)[number]) => ({
   popup: `<a href="#${city.slug}">${city.name}</a>`,
 });
 const routeMarkers = trip.data.cities
-  .filter((city) => routePath.some((p) => p.lat === city.coordinates.lat && p.lng === city.coordinates.lng))
+  .filter((city) => sortedMoments.some((m) => m.data.citySlug === city.slug))
   .map(cityMarker);
 const planMarkers = trip.data.cities.map(cityMarker);
 const tripStartUtc = Date.UTC(

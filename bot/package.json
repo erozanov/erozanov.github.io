@@ -10,5 +10,8 @@
   },
   "devDependencies": {
     "wrangler": "^3.80.0"
+  },
+  "dependencies": {
+    "piexifjs": "^1.0.6"
   }
 }

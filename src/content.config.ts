@@ -40,6 +40,12 @@ const moments = defineCollection({
     city: z.string(),
     citySlug: z.string(),
     date: z.coerce.date(),
+    location: z
+      .object({
+        lat: z.number().min(-90).max(90),
+        lng: z.number().min(-180).max(180),
+      })
+      .optional(),
     tags: z.array(z.string()).default([]),
     status: z.enum(['draft', 'published']).default('published'),
     media: z
