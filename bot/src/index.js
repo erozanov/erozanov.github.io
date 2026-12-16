@@ -851,7 +851,9 @@ async function publish(env, chatId, { items, caption, messageDate }) {
 
 function buildMoment({ title, tripId, cityName, citySlug, date, location = null, tags, media, body }) {
   const q = (s) => `"${String(s).replaceAll('"', "'")}"`;
-  const locLine = location ? `location: { lat: ${location.lat}, lng: ${location.lng} }\n` : '';
+  const locLine = location && !(location.lat === 0 && location.lng === 0)
+    ? `location: { lat: ${location.lat}, lng: ${location.lng} }\n`
+    : '';
   const mediaYaml = media.length === 0
     ? 'media: []'
     : 'media:\n' + media.map((m) => {
