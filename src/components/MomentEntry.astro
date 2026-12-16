@@ -23,7 +23,10 @@ const visiblePhotos = photos.slice(0, 4);
 const hiddenCount = photos.length - visiblePhotos.length;
 const trip = await getEntry('trips', moment.data.trip.id);
 const place = trip?.data.cities.find((city) => city.slug === moment.data.citySlug);
-const mapPoint = moment.data.location ?? place?.coordinates;
+const exifLocation = moment.data.location;
+const mapPoint = exifLocation && !(exifLocation.lat === 0 && exifLocation.lng === 0)
+  ? exifLocation
+  : place?.coordinates;
 ---
 
 <article class:list={['moment-entry', { 'moment-entry--text': isTextOnly }]} id={moment.id}>

@@ -341,7 +341,7 @@ function parseIso6709(str) {
   if (!m) return null;
   const lat = parseFloat(m[1]);
   const lng = parseFloat(m[2]);
-  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0) ? { lat, lng } : null;
 }
 
 async function extractExif(srcFile) {
@@ -365,6 +365,7 @@ async function extractExif(srcFile) {
     const data = await exifr.parse(full, { gps: true });
     if (!data) return {};
     const location = Number.isFinite(data.latitude) && Number.isFinite(data.longitude)
+      && !(data.latitude === 0 && data.longitude === 0)
       ? { lat: data.latitude, lng: data.longitude }
       : null;
     const captured = data.DateTimeOriginal ?? data.CreateDate;

@@ -20,12 +20,13 @@ const MAX_TG_FILE = 20 * 1024 * 1024; // лимит скачивания Bot API
 
 // ─── EXIF / ISO6709: геометка и дата съёмки ──────────────────────────────────
 
-function dmsToDecimal(dms, ref) {
+function dmsToDecimal(dms, ref, posRef, negRef) {
+  if (ref !== posRef && ref !== negRef) return null;
   if (!Array.isArray(dms) || dms.length < 3) return null;
   const num = (v) => (Array.isArray(v) ? v[0] / (v[1] || 1) : Number(v));
   const val = num(dms[0]) + num(dms[1]) / 60 + num(dms[2]) / 3600;
   if (!Number.isFinite(val)) return null;
-  return ref === 'S' || ref === 'W' ? -val : val;
+  return ref === negRef ? -val : val;
 }
 
 function extractPhotoExif(buffer) {
@@ -35,16 +36,17 @@ function extractPhotoExif(buffer) {
     const dataUrl = `data:image/jpeg;base64,${bufToBase64(buffer)}`;
     const exif = piexif.load(dataUrl);
     const gps = exif.GPS ?? {};
-    const lat = dmsToDecimal(gps[piexif.GPSIFD.GPSLatitude], gps[piexif.GPSIFD.GPSLatitudeRef]);
-    const lng = dmsToDecimal(gps[piexif.GPSIFD.GPSLongitude], gps[piexif.GPSIFD.GPSLongitudeRef]);
+    const lat = dmsToDecimal(gps[piexif.GPSIFD.GPSLatitude], gps[piexif.GPSIFD.GPSLatitudeRef], 'N', 'S');
+    const lng = dmsToDecimal(gps[piexif.GPSIFD.GPSLongitude], gps[piexif.GPSIFD.GPSLongitudeRef], 'E', 'W');
     const dt = exif.Exif?.[piexif.ExifIFD.DateTimeOriginal]
       ?? exif.Exif?.[piexif.ExifIFD.DateTimeDigitized]
       ?? exif['0th']?.[piexif.ImageIFD.DateTime];
     const capturedDate = typeof dt === 'string' && /^\d{4}:\d{2}:\d{2}/.test(dt)
       ? dt.slice(0, 10).replaceAll(':', '-')
       : null;
+    const isReal = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
     return {
-      location: Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null,
+      location: isReal ? { lat, lng } : null,
       capturedDate,
     };
   } catch {
@@ -66,7 +68,7 @@ function extractVideoGps(buffer) {
       if (m) {
         const lat = parseFloat(m[1]);
         const lng = parseFloat(m[2]);
-        if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng };
+        if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0)) return { lat, lng };
       }
     }
   } catch {
