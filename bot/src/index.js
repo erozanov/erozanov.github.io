@@ -556,7 +556,7 @@ async function performSetDate(env, chatId, momentId, newDate) {
         entry.date = newDate;
         await pushHistoryEntry(env, chatId, entry);
       }
-      await send(env, chatId, `📅 У поста «${entry.title}» уже стоит дата ${newDate} — менять не нужно.`);
+      await send(env, chatId, `📅 У поста «${entry.title}» (${momentPath.split('/').pop()}) уже стоит дата ${newDate} — менять не нужно.\nЕсли это не тот пост, выберите нужный через /setdate.`);
       return;
     }
     const fmUpdated = dateMatch
