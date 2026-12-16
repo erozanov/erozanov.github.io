@@ -536,33 +536,45 @@ async function performSetDate(env, chatId, momentId, newDate) {
     if (!file) { await send(env, chatId, 'Файл поста не найден в репозитории.'); return; }
 
     // GitHub Contents API отдаёт content в base64 (либо rawText из fallback-поиска).
-    const decoded = file.rawText
+    const rawDecoded = file.rawText
       ? file.content
       : new TextDecoder().decode(
           Uint8Array.from(atob(String(file.content ?? '').replace(/\s/g, '')), (c) => c.charCodeAt(0)),
         );
-    const fmMatch = decoded.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    const hasBom = rawDecoded.charCodeAt(0) === 0xfeff;
+    const decoded = hasBom ? rawDecoded.slice(1) : rawDecoded;
+    const fmMatch = decoded.match(/^---(\r?\n)([\s\S]*?)\r?\n---/);
     if (!fmMatch) {
-      await send(env, chatId, 'Не найден frontmatter в файле поста.');
+      await send(env, chatId, `Не найден frontmatter в файле поста (${momentPath.split('/').pop()}).`);
       return;
     }
-    const fmUpdated = fmMatch[1].replace(/^date:[^\r\n]*/m, `date: ${newDate}`);
-    if (fmUpdated === fmMatch[1]) {
-      await send(env, chatId, 'В файле поста нет поля date — не смог изменить.');
+    const eol = fmMatch[1];
+    const fm = fmMatch[2];
+    const dateMatch = fm.match(/^[ \t]*date[ \t]*:[ \t]*(\S+)/m);
+    if (dateMatch?.[1] === newDate) {
+      if (entry.date !== newDate) {
+        entry.date = newDate;
+        await pushHistoryEntry(env, chatId, entry);
+      }
+      await send(env, chatId, `📅 У поста «${entry.title}» уже стоит дата ${newDate} — менять не нужно.`);
       return;
     }
-    const updated = decoded.replace(fmMatch[0], () => `---\n${fmUpdated}\n---`);
+    const fmUpdated = dateMatch
+      ? fm.replace(/^[ \t]*date[ \t]*:[^\r\n]*/m, `date: ${newDate}`)
+      : `date: ${newDate}${eol}${fm}`;
+    const updated = decoded.replace(fmMatch[0], () => `---${eol}${fmUpdated}${eol}---`);
     await ghPutFile(
       env,
       momentPath,
-      bufToBase64(new TextEncoder().encode(updated).buffer),
+      bufToBase64(new TextEncoder().encode((hasBom ? '\uFEFF' : '') + updated).buffer),
       `Дата момента «${entry.title}»: ${entry.date} → ${newDate}`,
       file.sha,
     );
 
+    const prevDate = entry.date;
     entry.date = newDate;
     await pushHistoryEntry(env, chatId, entry);
-    await send(env, chatId, `📅 Дата поста «${entry.title}» изменена: ${entry.date} → ${newDate}. Деплой ~1 мин.`);
+    await send(env, chatId, `📅 Дата поста «${entry.title}» изменена: ${prevDate} → ${newDate}. Деплой ~1 мин.`);
   } catch (err) {
     await send(env, chatId, `❌ Не удалось изменить дату: ${String(err.message ?? err).slice(0, 200)}`);
   }
